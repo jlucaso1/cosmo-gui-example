@@ -308,7 +308,7 @@ fn main() {
         scene.step(dt);
         scene.render(&mut target, fps);
         // risco RGBA8 premultiplied -> cosmo 0xAARRGGBB.
-        for (dst, src) in pixels.iter_mut().zip(target.pixels().chunks_exact(4)) {
+        for (dst, src) in pixels.iter_mut().zip(target.pixels().as_chunks::<4>().0) {
             *dst = u32::from(src[3]) << 24
                 | u32::from(src[0]) << 16
                 | u32::from(src[1]) << 8
@@ -357,7 +357,13 @@ mod tests {
         scene.step(1.0 / 60.0);
         let mut target = Offscreen::new(320, 200).unwrap();
         scene.render(&mut target, 60);
-        let lit = target.pixels().chunks_exact(4).filter(|p| p[3] > 0).count();
+        let lit = target
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 0)
+            .count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
     }
 
