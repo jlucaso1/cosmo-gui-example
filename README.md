@@ -65,13 +65,27 @@ with X11 or XWayland.
 set app ./target/cosmo/cosmo-gui-example-universal.com
 sh $app
 wine $app
-darling shell /bin/sh $app
+./tools/run-darling.sh
 ```
 
-Close each window before starting the next command. For a bounded run,
-use `darling shell /usr/bin/env COSMO_GUI_SMOKE=60 /bin/sh $app` and
-check for `running on MacOs` and `closed after 60 frames`. A zero exit
-status alone does not prove that Darling ran the application.
+Close each window before starting the next command. For a 60-frame test,
+run `env COSMO_GUI_SMOKE=60 ./tools/run-darling.sh`. Check for
+`running on MacOs` and `closed after 60 frames`. A zero exit status alone
+does not prove the application started.
+
+Darling sees the Linux filesystem under `/Volumes/SystemRoot`. An absolute
+symlink such as an mbx-managed `target` can point outside Darling's root.
+The launcher resolves the path on Linux first. To run the same file
+manually, use these fish commands.
+
+```fish
+set app (realpath target/cosmo/cosmo-gui-example-universal.com)
+darling shell /bin/sh "/Volumes/SystemRoot$app"
+```
+
+The embedded Darling build uses CPU rendering. For Vulkan on Linux or
+Wine, use the separate GPU build above. Check the printed device name
+to distinguish a physical GPU from the software driver.
 
 ## Compare frame loops
 
