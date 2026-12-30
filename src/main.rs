@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use cosmo::window::{Event, FrameClock, WindowOptions};
-use risco::{Batch, Point, Rect};
+use risco::{Batch, DrawResult, Point, Rect};
 #[cfg(any(test, not(feature = "gpu")))]
 use risco::{PixelFormat, SurfaceMut};
 #[cfg(all(feature = "gpu", not(cosmo)))]
@@ -105,33 +105,28 @@ impl Scene {
         self.particles.retain(|p| p.life > 0.0);
     }
 
-    fn sky(&self, height: u32, mut band: impl FnMut(i32, u32, [u8; 3])) {
+    fn sky(&self, height: u32) -> impl Iterator<Item = (i32, u32, [u8; 3])> {
         let h = height as f32;
         // Vertical gradient sky, animated hue drift.
         let bands = 48;
         let drift = (self.t * 0.15).sin() * 18.0;
-        for i in 0..bands {
+        let rows = (h / bands as f32).ceil() as u32 + 1;
+        (0..bands).map(move |i| {
             let f = i as f32 / bands as f32;
             let r = (16.0 + f * 30.0 + drift).clamp(0.0, 255.0) as u8;
             let g = (24.0 + f * 70.0) as u8;
             let b = (64.0 + (1.0 - f) * 90.0) as u8;
-            band(
-                (f * h) as i32,
-                (h / bands as f32).ceil() as u32 + 1,
-                [r, g, b],
-            );
-        }
+            ((f * h) as i32, rows, [r, g, b])
+        })
     }
 
-    fn render(&self, batch: &mut Batch, width: u32, height: u32, fps: u32) {
+    fn render(&self, batch: &mut Batch, width: u32, height: u32, fps: u32) -> DrawResult {
         batch.clear();
         let (w, h) = (width as f32, height as f32);
         #[cfg(feature = "gpu")]
-        self.sky(height, |y, rows, [r, g, b]| {
-            batch
-                .rect(0., y as f32, w, rows as f32, [r, g, b, 255])
-                .expect("sky");
-        });
+        for (y, rows, [r, g, b]) in self.sky(height) {
+            batch.rect(0., y as f32, w, rows as f32, [r, g, b, 255])?;
+        }
 
         {
             let mut canvas = batch.canvas();
@@ -142,7 +137,7 @@ impl Scene {
                 let a0 = self.t * 0.7 + i as f32 * std::f32::consts::TAU / 24.0;
                 let a1 = a0 + std::f32::consts::TAU / 24.0;
                 let c = hsv(i as f32 / 24.0 + self.t * 0.05);
-                let _ = canvas.triangle(
+                canvas.triangle(
                     [
                         Point { x: cx, y: cy },
                         Point {
@@ -155,7 +150,7 @@ impl Scene {
                         },
                     ],
                     [c[0], c[1], c[2], 200],
-                );
+                )?;
             }
             // Bouncing squares.
             for i in 0..6 {
@@ -164,10 +159,10 @@ impl Scene {
                 let y = cy + (phase * 1.31).sin() * h * 0.34;
                 let s = 14.0 + i as f32 * 4.0;
                 let c = hsv(i as f32 / 6.0);
-                let _ = canvas.rect(
+                canvas.rect(
                     Rect::new(x - s, y - s, s * 2.0, s * 2.0),
                     [c[0], c[1], c[2], 220],
-                );
+                )?;
             }
         }
 
@@ -177,45 +172,52 @@ impl Scene {
         for ring in (0..5).rev() {
             let r = 10.0 + ring as f32 * 7.0 + pulse;
             let alpha = 40 + (4 - ring) * 45;
-            disc(&self.disc, batch, px, py, r, [255, 230, 150, alpha as u8]);
+            disc(&self.disc, batch, px, py, r, [255, 230, 150, alpha as u8])?;
         }
         // Particles.
         for p in &self.particles {
             let a = (p.life.clamp(0.0, 1.0) * 255.0) as u8;
-            batch
-                .rect(
-                    p.x.trunc() - 2.,
-                    p.y.trunc() - 2.,
-                    4.,
-                    4.,
-                    [255, a, 80, 255],
-                )
-                .expect("particle");
+            batch.rect(
+                p.x.trunc() - 2.,
+                p.y.trunc() - 2.,
+                4.,
+                4.,
+                [255, a, 80, 255],
+            )?;
         }
         // FPS counter, top-left, seven-segment digits.
-        draw_number(batch, fps, 16, 16, [240, 248, 255]);
+        draw_number(batch, fps, 16, 16, [240, 248, 255])?;
         if self.paused {
-            draw_number(batch, 0, 16, 56, [255, 120, 120]);
+            draw_number(batch, 0, 16, 56, [255, 120, 120])?;
         }
+        Ok(())
     }
 }
 
-fn disc(wedges: &[Wedge], batch: &mut Batch, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
+fn disc(
+    wedges: &[Wedge],
+    batch: &mut Batch,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    rgba: [u8; 4],
+) -> DrawResult {
     let mut canvas = batch.canvas();
     let point = |(sin, cos): (f32, f32)| Point {
         x: cx + cos * r,
         y: cy + sin * r,
     };
     for wedge in wedges {
-        let _ = canvas.triangle(
+        canvas.triangle(
             [Point { x: cx, y: cy }, point(wedge.start), point(wedge.end)],
             rgba,
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// Seven-segment digit rendering: text without a font dependency.
-fn draw_number(batch: &mut Batch, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
+fn draw_number(batch: &mut Batch, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) -> DrawResult {
     const SEGMENTS: [[bool; 7]; 10] = [
         [true, true, true, true, true, true, false],
         [false, true, true, false, false, false, false],
@@ -252,18 +254,17 @@ fn draw_number(batch: &mut Batch, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
         ];
         for (on, (rx, ry, rw, rh)) in s.iter().zip(rects) {
             if *on {
-                batch
-                    .rect(
-                        (dx + rx) as f32,
-                        (y + ry) as f32,
-                        rw as f32,
-                        rh as f32,
-                        [rgb[0], rgb[1], rgb[2], 255],
-                    )
-                    .expect("digit");
+                batch.rect(
+                    (dx + rx) as f32,
+                    (y + ry) as f32,
+                    rw as f32,
+                    rh as f32,
+                    [rgb[0], rgb[1], rgb[2], 255],
+                )?;
             }
         }
     }
+    Ok(())
 }
 
 fn hsv(h: f32) -> [u8; 3] {
@@ -400,7 +401,7 @@ fn main() {
         } else {
             dt
         });
-        scene.render(&mut batch, w, h, fps);
+        scene.render(&mut batch, w, h, fps).expect("build frame");
         #[cfg(all(feature = "gpu", cosmo))]
         renderer
             .present(
@@ -420,9 +421,9 @@ fn main() {
                     PixelFormat::Bgra8Premultiplied,
                 )
                 .expect("external framebuffer");
-                scene.sky(target.height(), |y, rows, rgb| {
-                    target.fill_rgb_rect(0, y, target.width(), rows, rgb)
-                });
+                for (y, rows, rgb) in scene.sky(target.height()) {
+                    target.fill_rgb_rect(0, y, target.width(), rows, rgb);
+                }
                 target.draw_batch(&batch);
             })
             .expect("present frame");
@@ -483,11 +484,11 @@ mod tests {
             )
             .unwrap();
             let mut batch = Batch::default();
-            scene.render(&mut batch, 320, 200, 60);
+            scene.render(&mut batch, 320, 200, 60).unwrap();
             #[cfg(not(feature = "gpu"))]
-            scene.sky(target.height(), |y, rows, rgb| {
-                target.fill_rgb_rect(0, y, target.width(), rows, rgb)
-            });
+            for (y, rows, rgb) in scene.sky(target.height()) {
+                target.fill_rgb_rect(0, y, target.width(), rows, rgb);
+            }
             target.draw_batch(&batch);
         }
         let pixels = pixels.as_chunks::<4>().0;
@@ -495,6 +496,16 @@ mod tests {
         assert_ne!(row[160], row[0], "missing color wheel");
         let lit = pixels.iter().filter(|p| p[3] > 0).count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
+    }
+
+    #[test]
+    fn scene_reports_vertex_limit_errors() {
+        let mut batch = Batch::default();
+        batch.set_vertex_limit(Some(0)).unwrap();
+        assert_eq!(
+            Scene::new().render(&mut batch, 320, 200, 60),
+            Err(risco::Error::CapacityOverflow)
+        );
     }
 
     #[test]
