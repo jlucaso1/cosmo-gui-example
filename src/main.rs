@@ -68,27 +68,25 @@ impl Scene {
         }
     }
 
-    fn rand(&mut self) -> f32 {
-        // xorshift32: deterministic, no dependency for a demo burst.
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 17;
-        self.seed ^= self.seed << 5;
-        (self.seed >> 8) as f32 / 16_777_216.0
-    }
-
     fn burst(&mut self, x: f32, y: f32) {
-        for _ in 0..90 {
-            let angle = self.rand() * std::f32::consts::TAU;
-            let speed = 40.0 + self.rand() * 260.0;
-            let life = 0.6 + self.rand() * 0.9;
-            self.particles.push(Particle {
+        let mut rand = || {
+            self.seed ^= self.seed << 13;
+            self.seed ^= self.seed >> 17;
+            self.seed ^= self.seed << 5;
+            (self.seed >> 8) as f32 / 16_777_216.0
+        };
+        self.particles.extend((0..90).map(|_| {
+            let angle = rand() * std::f32::consts::TAU;
+            let speed = 40.0 + rand() * 260.0;
+            let life = 0.6 + rand() * 0.9;
+            Particle {
                 x,
                 y,
                 vx: angle.cos() * speed,
                 vy: angle.sin() * speed - 60.0,
                 life,
-            });
-        }
+            }
+        }));
     }
 
     fn step(&mut self, dt: f32) {
@@ -218,50 +216,39 @@ fn disc(
 
 /// Seven-segment digit rendering: text without a font dependency.
 fn draw_number(batch: &mut Batch, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) -> DrawResult {
-    const SEGMENTS: [[bool; 7]; 10] = [
-        [true, true, true, true, true, true, false],
-        [false, true, true, false, false, false, false],
-        [true, true, false, true, true, false, true],
-        [true, true, true, true, false, false, true],
-        [false, true, true, false, false, true, true],
-        [true, false, true, true, false, true, true],
-        [true, false, true, true, true, true, true],
-        [true, true, true, false, false, false, false],
-        [true; 7],
-        [true, true, true, true, false, true, true],
+    // Bits follow the six outer segments clockwise from the top, then the middle.
+    const SEGMENTS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
+    const RECTS: [(u8, u8, u8, u8); 7] = [
+        (2, 0, 16, 4),
+        (18, 2, 4, 14),
+        (18, 20, 4, 14),
+        (2, 34, 16, 4),
+        (0, 20, 4, 14),
+        (0, 2, 4, 14),
+        (2, 17, 16, 4),
     ];
-    let mut digits = [0usize; 10];
+    let mut digits = [0u8; 10];
     let mut first = digits.len();
     loop {
         first -= 1;
-        digits[first] = (n % 10) as usize;
+        digits[first] = SEGMENTS[(n % 10) as usize];
         n /= 10;
         if n == 0 {
             break;
         }
     }
-    for (i, d) in digits[first..].iter().enumerate() {
+    for (i, mut mask) in digits[first..].iter().copied().enumerate() {
         let dx = x + i as i32 * 26;
-        let s = SEGMENTS[*d];
-        let rects = [
-            (2, 0, 16, 4),
-            (18, 2, 4, 14),
-            (18, 20, 4, 14),
-            (2, 34, 16, 4),
-            (0, 20, 4, 14),
-            (0, 2, 4, 14),
-            (2, 17, 16, 4),
-        ];
-        for (on, (rx, ry, rw, rh)) in s.iter().zip(rects) {
-            if *on {
-                batch.rect(
-                    (dx + rx) as f32,
-                    (y + ry) as f32,
-                    rw as f32,
-                    rh as f32,
-                    [rgb[0], rgb[1], rgb[2], 255],
-                )?;
-            }
+        while mask != 0 {
+            let (rx, ry, rw, rh) = RECTS[mask.trailing_zeros() as usize];
+            mask &= mask - 1;
+            batch.rect(
+                (dx + i32::from(rx)) as f32,
+                (y + i32::from(ry)) as f32,
+                f32::from(rw),
+                f32::from(rh),
+                [rgb[0], rgb[1], rgb[2], 255],
+            )?;
         }
     }
     Ok(())
@@ -496,6 +483,21 @@ mod tests {
         assert_ne!(row[160], row[0], "missing color wheel");
         let lit = pixels.iter().filter(|p| p[3] > 0).count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
+    }
+
+    #[test]
+    fn counter_keeps_zero_and_draws_ten_digits_in_order() {
+        let mut batch = Batch::default();
+        draw_number(&mut batch, 0, 0, 0, [255; 3]).unwrap();
+        assert_eq!(batch.vertices().len(), 6 * 6);
+
+        batch.clear();
+        draw_number(&mut batch, 1_234_567_890, 0, 0, [255; 3]).unwrap();
+        let mut segments = [0; 10];
+        for rect in batch.vertices().as_chunks::<6>().0 {
+            segments[rect[0].position[0] as usize / 26] += 1;
+        }
+        assert_eq!(segments, [2, 5, 5, 4, 5, 6, 3, 7, 6, 6]);
     }
 
     #[test]
