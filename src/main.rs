@@ -405,29 +405,18 @@ fn main() {
         renderer
             .present(
                 [w as i32, h as i32],
-                &risco::Composition {
-                    camera: Default::default(),
-                    clear: [0, 0, 0, 255],
-                    layers: [risco::Layer::Flat(&batch)],
-                },
+                &risco::Composition::flat(&batch, [0, 0, 0, 255]),
             )
             .expect("present Vulkan frame");
         #[cfg(not(feature = "gpu"))]
         window
-            .draw(&mut scratch, &mut |frame| {
-                // SAFETY: The exclusive pixel borrow lasts through this callback.
-                // A byte slice has weaker alignment and spans the same allocation.
-                let bytes = unsafe {
-                    std::slice::from_raw_parts_mut(
-                        frame.pixels.as_mut_ptr().cast::<u8>(),
-                        std::mem::size_of_val(frame.pixels),
-                    )
-                };
+            .draw(&mut scratch, &mut |mut frame| {
+                let (width, height, stride) = (frame.width, frame.height, frame.stride);
                 let mut target = SurfaceMut::new_with_format(
-                    bytes,
-                    frame.width,
-                    frame.height,
-                    frame.stride as usize * 4,
+                    frame.as_bytes_mut(),
+                    width,
+                    height,
+                    stride as usize * 4,
                     PixelFormat::Bgra8Premultiplied,
                 )
                 .expect("external framebuffer");
@@ -483,13 +472,10 @@ mod tests {
         let mut scene = Scene::new();
         scene.burst(100.0, 100.0);
         scene.step(1.0 / 60.0);
-        let mut pixels = vec![0u32; 320 * 200];
+        let mut pixels = vec![0u8; 320 * 200 * 4];
         {
-            let bytes = unsafe {
-                std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), pixels.len() * 4)
-            };
             let mut target = SurfaceMut::new_with_format(
-                bytes,
+                &mut pixels,
                 320,
                 200,
                 320 * 4,
@@ -504,7 +490,10 @@ mod tests {
             });
             target.draw_batch(&batch);
         }
-        let lit = pixels.iter().filter(|p| *p >> 24 > 0).count();
+        let pixels = pixels.as_chunks::<4>().0;
+        let row = &pixels[100 * 320..];
+        assert_ne!(row[160], row[0], "missing color wheel");
+        let lit = pixels.iter().filter(|p| p[3] > 0).count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
     }
 
