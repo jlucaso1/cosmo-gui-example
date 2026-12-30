@@ -9,12 +9,13 @@ loader, driver and presentation surface.
 and native surface. [Risco](https://github.com/jlucaso1/risco) draws the
 geometry. On the CPU, Risco fills the gradient directly in the BGRA
 framebuffer and blends the shapes over it. On Vulkan, the gradient and
-shapes share one batch. The renderer presents the swapchain without
-reading the pixels back to the CPU.
+shapes share one batch. The renderer omits depth storage for this flat scene and presents the
+swapchain without reading pixels back to the CPU. On Wayland the CPU
+renderer paints into the shared buffer after the compositor releases it.
 
 Move the mouse to control the orb, click to emit particles, press Space
-to pause, and press Esc or Q to quit. The initial drawable is 960 by 600
-pixels. On Wayland the compositor controls placement and decorations.
+to pause, and press Esc or Q to quit. The interactive loop waits for events while paused or suspended.
+The initial drawable is 960 by 600 pixels. On Wayland the compositor controls placement and decorations.
 
 ## Build both variants
 

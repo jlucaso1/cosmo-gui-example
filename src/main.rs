@@ -310,7 +310,7 @@ fn main() {
     let mut window = cosmo::window::vulkan::open(options).expect("open Vulkan window");
     let (mut w, mut h) = window.size();
     #[cfg(not(feature = "gpu"))]
-    let mut pixels = vec![0u32; w as usize * h as usize];
+    let mut scratch = Vec::new();
     #[cfg(all(feature = "gpu", cosmo))]
     let mut target = unsafe {
         // The target borrows this window's instance, surface and entry points.
@@ -328,7 +328,7 @@ fn main() {
         .expect("load Vulkan commands")
     };
     #[cfg(all(feature = "gpu", cosmo))]
-    let mut renderer = risco::VulkanRenderer::<1>::open(&mut target, [w as i32, h as i32])
+    let mut renderer = risco::VulkanRenderer::<1>::open_flat(&mut target, [w as i32, h as i32])
         .expect("create Vulkan renderer");
     #[cfg(all(feature = "gpu", cosmo))]
     println!("Vulkan device {}", renderer.name().to_string_lossy());
@@ -344,8 +344,16 @@ fn main() {
     let mut last = Duration::ZERO;
     let mut deadline = Duration::ZERO;
     let mut running = true;
+    let mut waiting = false;
 
     while running {
+        if waiting {
+            window.wait().expect("wait for window events");
+            last = clock.elapsed();
+            deadline = last;
+            fps_since = last;
+            fps_frames = 0;
+        }
         let now = clock.elapsed();
         let dt = now.saturating_sub(last).as_secs_f32().min(0.05);
         last = now;
@@ -379,10 +387,13 @@ fn main() {
         if let Some((nw, nh)) = resized.filter(|&(nw, nh)| nw > 0 && nh > 0 && (nw, nh) != (w, h)) {
             w = nw;
             h = nh;
-            #[cfg(not(feature = "gpu"))]
-            pixels.resize(w as usize * h as usize, 0);
         }
 
+        let suspended = window.suspended();
+        waiting = smoke_frames.is_none() && (scene.paused || suspended);
+        if waiting && suspended {
+            continue;
+        }
         // A fixed simulation step gives both smoke variants the same poses.
         scene.step(if smoke_frames.is_some() {
             1.0 / 60.0
@@ -402,34 +413,30 @@ fn main() {
             )
             .expect("present Vulkan frame");
         #[cfg(not(feature = "gpu"))]
-        {
-            // SAFETY: pixels is w*h u32s; the byte view covers exactly
-            // that allocation, alignment only shrinks, and the borrow
-            // ends before present reads the same memory as u32s.
-            let bytes = unsafe {
-                std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), pixels.len() * 4)
-            };
-            let mut target = SurfaceMut::new_with_format(
-                bytes,
-                w,
-                h,
-                w as usize * 4,
-                PixelFormat::Bgra8Premultiplied,
-            )
-            .expect("external framebuffer");
-            #[cfg(not(feature = "gpu"))]
-            scene.sky(target.height(), |y, rows, rgb| {
-                target.fill_rgb_rect(0, y, target.width(), rows, rgb)
-            });
-            target.draw_batch(&batch);
-            let frame = cosmo::window::Framebuffer {
-                pixels: &mut pixels,
-                width: w,
-                height: h,
-                stride: w,
-            };
-            window.present(&frame).expect("present frame");
-        }
+        window
+            .draw(&mut scratch, &mut |frame| {
+                // SAFETY: The exclusive pixel borrow lasts through this callback.
+                // A byte slice has weaker alignment and spans the same allocation.
+                let bytes = unsafe {
+                    std::slice::from_raw_parts_mut(
+                        frame.pixels.as_mut_ptr().cast::<u8>(),
+                        std::mem::size_of_val(frame.pixels),
+                    )
+                };
+                let mut target = SurfaceMut::new_with_format(
+                    bytes,
+                    frame.width,
+                    frame.height,
+                    frame.stride as usize * 4,
+                    PixelFormat::Bgra8Premultiplied,
+                )
+                .expect("external framebuffer");
+                scene.sky(target.height(), |y, rows, rgb| {
+                    target.fill_rgb_rect(0, y, target.width(), rows, rgb)
+                });
+                target.draw_batch(&batch);
+            })
+            .expect("present frame");
 
         frames += 1;
         fps_frames += 1;
@@ -449,7 +456,7 @@ fn main() {
             );
             break;
         }
-        if paced {
+        if paced && !waiting {
             deadline = next_deadline(deadline, finished);
             if let Some(delay) = deadline.checked_sub(finished) {
                 std::thread::sleep(delay);
