@@ -67,6 +67,13 @@ Close each window before starting the next command. The launcher resolves
 Linux symlinks before entering Darling. The same files work with `sh $cpu`,
 `sh $gpu`, `wine $cpu` and `wine $gpu`.
 
+When both Wayland and a local XWayland socket are available, the universal
+CPU build uses XWayland. This keeps the requested 960 × 600 pixels on KDE
+at 150% scaling. Darling otherwise rounds the Wayland backing scale up to
+2× and resamples the CPU bitmap. Metal keeps Darling's display selection.
+To try native Wayland for one run, use
+`env DARLING_APPKIT_BACKEND=wayland ./tools/run-darling.sh $cpu`.
+
 The 2026-12-29 nightly uses LLVM 21 and a Vulkan driver for Metal.
 The June 2026 stable build lacks required Metal methods and interprets
 bitmap channels differently. For a short test, run
