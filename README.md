@@ -1,21 +1,16 @@
 # cosmo-gui-example
 
-The same scene runs on a CPU framebuffer or a Vulkan swapchain. The
-default x86-64 executable runs on Linux and Windows. Use `--fat` to
-include ARM64 and the Apple silicon loader. For Darling on Linux,
-[build the universal CPU executable](#darling-on-linux).
+One scene runs on the CPU or GPU. The GPU build selects Vulkan on
+Linux and Windows, and Metal on macOS. [cosmo-rs](https://github.com/jlucaso1/cosmo-rs)
+owns the window, events and native surface. [Risco](https://github.com/jlucaso1/risco)
+draws the scene. CPU builds omit both GPU renderers.
 
-[cosmo-rs](https://github.com/jlucaso1/cosmo-rs) owns the window, events
-and native surface. [Risco](https://github.com/jlucaso1/risco) draws the
-geometry. On the CPU, Risco fills the gradient directly in the BGRA
-framebuffer and blends the shapes over it. On Vulkan, the gradient and
-shapes share one batch. The renderer omits depth storage for this flat scene and presents the
-swapchain without reading pixels back to the CPU. On Wayland the CPU
-renderer paints into the shared buffer after the compositor releases it.
+For Darling, [build the universal executables](#darling-on-linux).
+The regular fat APE includes Apple silicon, Linux and Windows.
 
 Move the mouse to control the orb, click to emit particles, press Space
 to pause, and press Esc or Q to quit. The interactive loop waits for events while paused or suspended.
-The initial drawable is 960 by 600 pixels. On Wayland the compositor controls placement and decorations.
+The window requests 960 by 600. Metal uses the backing resolution on Retina displays. On Wayland the compositor controls placement and decorations.
 
 ## Build both variants
 
@@ -24,17 +19,17 @@ from the checkout. Each build writes the same output name, so save a copy
 before changing features.
 
 ```sh
-cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 1815b181ca3bfbe7106946714bd87182c9d62201 --locked cargo-cosmo
+cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 4d928abd587f6473a070ac399331f7cfe37175b9 --locked cargo-cosmo
 cargo cosmo build --fat
 cp target/cosmo/cosmo-gui-example.com target/cosmo/cosmo-gui-example-cpu.com
-cargo cosmo build --features gpu
+cargo cosmo build --fat --features gpu
 cp target/cosmo/cosmo-gui-example.com target/cosmo/cosmo-gui-example-gpu.com
 ```
 
 Run either file with `sh ./path/to/file.com` on Linux or directly on
-Windows. The native `cargo run --release` example uses the CPU. The
-`gpu` feature targets `cargo cosmo build` and fails explicitly if Vulkan
-initialization fails.
+Windows. Native `cargo run --release` uses the CPU. On a Mac,
+`cargo run --release --features gpu` uses Metal. The GPU build reports
+initialization failures and never silently switches to the CPU renderer.
 
 Linux uses the Wayland surface when WAYLAND_DISPLAY is set and XCB
 otherwise. Wayland Vulkan requires libwayland-client with
@@ -42,50 +37,42 @@ wl_display_dispatch_timeout. Windows uses the Win32 surface.
 
 ## macOS on Apple silicon
 
-Run the fat CPU build with `sh ./target/cosmo/cosmo-gui-example-cpu.com`.
-The first launch builds the embedded loader with the Xcode command line
-tools. If an older cargo-cosmo generated the ARM64 target, regenerate it
-with `cargo cosmo init` after updating the tool.
+Run either fat APE with `sh`. The first launch builds the embedded
+loader with the Xcode command line tools. If an older cargo-cosmo generated
+the ARM64 target, regenerate it with `cargo cosmo init`.
 
 ## Darling on Linux
 
-Darling reports Darwin x86-64. Cosmopolitan 4.0.2 cannot load AppKit
-dynamically on that target. This optional build adds a compressed Intel
-Mach-O copy of the same CPU example to the APE. The macOS shell entry
-point extracts it into a private temporary directory and removes it on
-exit. Linux, Windows and Apple silicon keep using the APE.
+Darling runs the Intel macOS build. The commands below embed that Mach-O
+executable in the fat APE because Cosmopolitan cannot load AppKit on
+Intel macOS. Linux, Windows and Apple silicon still use the APE.
 
-Use the pinned cargo-cosmo above, Python 3, Clang, LLD and Darling with
-AppKit. Set `DARLING_ROOT` if its system root differs from
-`/usr/libexec/darling`. Run from this checkout in a graphical session
-with X11 or XWayland.
+Install the pinned cargo-cosmo above, Python 3, Clang, LLD and a recent
+[Darling nightly](https://docs.darlinghq.org/build-instructions.html).
+The build checks `/opt/darling/libexec/darling`, then `/usr/libexec/darling`.
+Set `DARLING_ROOT` to override the SDK path.
 
 ```fish
 ./tools/build-darling.py
-set app ./target/cosmo/cosmo-gui-example-universal.com
-sh $app
-wine $app
-./tools/run-darling.sh
+./tools/build-darling.py --gpu
+set cpu ./target/cosmo/cosmo-gui-example-universal.com
+set gpu ./target/cosmo/cosmo-gui-example-universal-gpu.com
+
+./tools/run-darling.sh $cpu
+./tools/run-darling.sh $gpu
 ```
 
-Close each window before starting the next command. For a 60-frame test,
-run `env COSMO_GUI_SMOKE=60 ./tools/run-darling.sh`. Check for
-`running on MacOs` and `closed after 60 frames`. A zero exit status alone
-does not prove the application started.
+Close each window before starting the next command. The launcher resolves
+Linux symlinks before entering Darling. The same files work with `sh $cpu`,
+`sh $gpu`, `wine $cpu` and `wine $gpu`.
 
-Darling sees the Linux filesystem under `/Volumes/SystemRoot`. An absolute
-symlink such as an mbx-managed `target` can point outside Darling's root.
-The launcher resolves the path on Linux first. To run the same file
-manually, use these fish commands.
-
-```fish
-set app (realpath target/cosmo/cosmo-gui-example-universal.com)
-darling shell /bin/sh "/Volumes/SystemRoot$app"
-```
-
-The embedded Darling build uses CPU rendering. For Vulkan on Linux or
-Wine, use the separate GPU build above. Check the printed device name
-to distinguish a physical GPU from the software driver.
+The 2026-12-29 nightly uses LLVM 21 and a Vulkan driver for Metal.
+The June 2026 stable build lacks required Metal methods and interprets
+bitmap channels differently. For a short test, run
+`env COSMO_GUI_SMOKE=60 ./tools/run-darling.sh $gpu`. Expect
+`GPU backend metal` and `closed after 60 frames`. The backend name alone
+does not establish hardware acceleration. Darling can use a software
+Vulkan driver or copy frames back through the CPU for presentation.
 
 ## Compare frame loops
 
@@ -102,8 +89,9 @@ compositor may display fewer frames. Set COSMO_GUI_PACED=1 to include the
 interactive 240 FPS cap. Check the printed Vulkan device name. Mesa
 llvmpipe is a software implementation.
 
-CI runs the fat CPU APE on Linux, Windows and Apple silicon, and the Vulkan APE on Linux and
-Wine with lavapipe. The native CPU example runs on Linux, Windows and macOS.
+CI checks the CPU APE on Linux, Windows and Apple silicon. It runs
+Vulkan under Linux and Wine with lavapipe and Metal on Apple silicon.
+Darling is tested separately.
 
 ## License
 

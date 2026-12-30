@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build one CPU executable for Linux, Windows, Apple silicon and Darling."""
+"""Build one executable for Linux, Windows, Apple silicon and Darling."""
 
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +11,6 @@ import zipfile
 
 APP = "cosmo-gui-example"
 TARGET = Path("target")
-OUTPUT = TARGET / "cosmo" / f"{APP}-universal.com"
 DARWIN = "x86_64-apple-darwin"
 
 # Cosmopolitan cannot dlopen AppKit on Intel macOS. Only that host needs
@@ -23,13 +23,16 @@ PRELUDE = r'''if [ -d /Applications ] && [ "$(uname -sm)" = "Darwin x86_64" ]; t
 fi'''
 
 
-def build_native():
-    sdk = Path(os.environ.get("DARLING_ROOT", "/usr/libexec/darling")).resolve()
+def build_native(features):
+    default = Path("/opt/darling/libexec/darling")
+    if not default.is_dir():
+        default = Path("/usr/libexec/darling")
+    sdk = Path(os.environ.get("DARLING_ROOT", default)).resolve()
     linker = shutil.which("ld64.lld")
     if not linker or not (sdk / "System/Library/Frameworks/AppKit.framework").is_dir():
         raise SystemExit("Install lld and Darling with AppKit or set DARLING_ROOT.")
     subprocess.run([
-        "cargo", "rustc", "--locked", "--release", "--target", DARWIN,
+        "cargo", "rustc", "--locked", *features, "--release", "--target", DARWIN,
         "-Zbuild-std=std,panic_abort", "--bin", APP, "--",
         "-C", "linker=clang", "-C", f"link-arg=--target={DARWIN}",
         "-C", f"link-arg=--ld-path={linker}",
@@ -54,12 +57,18 @@ def embed(ape, native):
 
 def main():
     os.chdir(Path(__file__).resolve().parents[1])
-    native = build_native()
-    subprocess.run(["cargo", "cosmo", "build", "--fat"], check=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gpu", action="store_true", help="use Metal on macOS and Vulkan elsewhere")
+    gpu = parser.parse_args().gpu
+    features = ["--features", "gpu"] if gpu else []
+    suffix = "-gpu" if gpu else ""
+    output = TARGET / "cosmo" / f"{APP}-universal{suffix}.com"
+    native = build_native(features)
+    subprocess.run(["cargo", "cosmo", "build", "--fat", *features], check=True)
     cache = Path(os.environ.get("COSMO_CACHE_DIR", Path.home() / ".cache/cosmo-rs"))
     tools = cache / "cosmocc-4.0.2/bin"
-    with tempfile.TemporaryDirectory(dir=OUTPUT.parent) as work:
-        ape = Path(work) / OUTPUT.name
+    with tempfile.TemporaryDirectory(dir=output.parent) as work:
+        ape = Path(work) / output.name
         subprocess.run([
             "sh", tools / "apelink", "-S", PRELUDE, "-o", ape,
             "-l", tools / "ape-x86_64.elf", "-l", tools / "ape-aarch64.elf",
@@ -68,8 +77,8 @@ def main():
             TARGET / "aarch64-unknown-linux-cosmo/release" / f"{APP}.com.dbg",
         ], check=True)
         embed(ape, native)
-        ape.replace(OUTPUT)
-    print(f"{OUTPUT} ({OUTPUT.stat().st_size} bytes)")
+        ape.replace(output)
+    print(f"{output} ({output.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

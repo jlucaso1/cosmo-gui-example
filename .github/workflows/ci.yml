@@ -30,6 +30,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: cargo test --features gpu
       - name: Run GUI smoke on runner desktop (macOS/Windows)
         if: matrix.os != 'ubuntu-latest'
         shell: bash
@@ -60,7 +61,7 @@ jobs:
           key: cosmocc-4.0.2
       - name: Build APE with cargo-cosmo (the consumer route)
         run: |
-          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 1815b181ca3bfbe7106946714bd87182c9d62201 --locked cargo-cosmo
+          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 4d928abd587f6473a070ac399331f7cfe37175b9 --locked cargo-cosmo
           cargo cosmo init
           cargo cosmo build --fat
           cp target/cosmo/cosmo-gui-example.com target/cosmo-gui-example.com
@@ -71,9 +72,9 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
           xvfb-run -a sh target/cosmo-gui-example.com
-      - name: Build the Vulkan APE
+      - name: Build the Vulkan and Metal APE
         run: |
-          cargo cosmo build --features gpu
+          cargo cosmo build --fat --features gpu
           cp target/cosmo/cosmo-gui-example.com target/cosmo-gui-example-gpu.com
           wc -c target/cosmo-gui-example*.com
       - name: Run the Vulkan APE with lavapipe
@@ -81,6 +82,7 @@ jobs:
         env:
           COSMO_GUI_SMOKE: "30"
         run: |
+          set -euo pipefail
           sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers libvulkan1
           export VK_DRIVER_FILES
           VK_DRIVER_FILES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
@@ -90,7 +92,7 @@ jobs:
           grep -F 'closed after 30 frames' linux-gpu.log
       - uses: actions/upload-artifact@v4
         with:
-          name: cosmo-gui-example-vulkan
+          name: cosmo-gui-example-gpu
           path: target/cosmo-gui-example-gpu.com
       - uses: actions/upload-artifact@v4
         with:
@@ -98,7 +100,7 @@ jobs:
           path: target/cosmo-gui-example.com
 
   ape-desktop:
-    name: Run the Linux-built CPU APE on ${{ matrix.os }}
+    name: Run the Linux-built APE on ${{ matrix.os }}
     needs: ape
     strategy:
       fail-fast: false
@@ -112,15 +114,23 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: cosmo-gui-example-ape
-      - name: Open, render and close on Apple silicon
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: cosmo-gui-example-gpu
+      - name: Check CPU and Metal on Apple silicon
         if: runner.os == 'macOS'
         shell: bash
         run: |
           test "$(uname -m)" = arm64
-          chmod +x cosmo-gui-example.com
-          sh ./cosmo-gui-example.com | tee macos.log
-          grep -F 'running on MacOs' macos.log
-          grep -F 'closed after 30 frames' macos.log
+          set -euo pipefail
+          for file in cosmo-gui-example{,-gpu}.com; do
+            chmod +x "$file"
+            sh "./$file" | tee "$file.log"
+            grep -Fx 'cosmo-gui-example running on MacOs' "$file.log"
+            grep -Fx 'closed after 30 frames' "$file.log"
+          done
+          grep -Fx 'GPU backend metal' cosmo-gui-example-gpu.com.log
       - name: Open, render and close on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -139,7 +149,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: cosmo-gui-example-vulkan
+          name: cosmo-gui-example-gpu
       - run: pacman -Syu --noconfirm --needed wine xorg-server-xvfb xorg-xauth ttf-dejavu vulkan-icd-loader vulkan-swrast
       - name: Require Windows detection, Vulkan and a complete frame loop
         env:
