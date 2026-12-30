@@ -60,9 +60,9 @@ jobs:
           key: cosmocc-4.0.2
       - name: Build APE with cargo-cosmo (the consumer route)
         run: |
-          cargo install --git https://github.com/jlucaso1/cosmo-rs cargo-cosmo
+          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 1815b181ca3bfbe7106946714bd87182c9d62201 --locked cargo-cosmo
           cargo cosmo init
-          cargo cosmo build
+          cargo cosmo build --fat
           cp target/cosmo/cosmo-gui-example.com target/cosmo-gui-example.com
           ls -l target/cosmo-gui-example.com
       - name: Run APE GUI smoke under Xvfb
@@ -97,18 +97,32 @@ jobs:
           name: cosmo-gui-example-ape
           path: target/cosmo-gui-example.com
 
-  ape-windows:
-    name: Run the Linux-built APE on Windows
+  ape-desktop:
+    name: Run the Linux-built CPU APE on ${{ matrix.os }}
     needs: ape
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 5
+    env:
+      COSMO_GUI_SMOKE: "30"
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: cosmo-gui-example-ape
-      - name: Open, render and close the APE
-        env:
-          COSMO_GUI_SMOKE: "30"
+      - name: Open, render and close on Apple silicon
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          chmod +x cosmo-gui-example.com
+          sh ./cosmo-gui-example.com | tee macos.log
+          grep -F 'running on MacOs' macos.log
+          grep -F 'closed after 30 frames' macos.log
+      - name: Open, render and close on Windows
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           .\cosmo-gui-example.com | Tee-Object -Variable output

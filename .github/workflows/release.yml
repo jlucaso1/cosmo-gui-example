@@ -71,9 +71,9 @@ jobs:
           key: cosmocc-4.0.2
       - name: Build APE with cargo-cosmo
         run: |
-          cargo install --git https://github.com/jlucaso1/cosmo-rs cargo-cosmo
+          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 1815b181ca3bfbe7106946714bd87182c9d62201 --locked cargo-cosmo
           cargo cosmo init
-          cargo cosmo build
+          cargo cosmo build --fat
           cp target/cosmo/cosmo-gui-example.com .
           cargo cosmo build --features gpu
           cp target/cosmo/cosmo-gui-example.com cosmo-gui-example-gpu.com
