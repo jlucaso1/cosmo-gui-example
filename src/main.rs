@@ -105,13 +105,20 @@ impl Scene {
         // Vertical gradient sky, animated hue drift.
         let bands = 48;
         let drift = (self.t * 0.15).sin() * 18.0;
-        let rows = (h / bands as f32).ceil() as u32 + 1;
-        (0..bands).map(move |i| {
+        // The next band used to overpaint the bottom of this one. Reuse
+        // its rounded boundary to cover each scanline exactly once.
+        let mut end = 0;
+        (0..bands).filter_map(move |i| {
+            let start = end;
+            end = ((i + 1) as f32 / bands as f32 * h) as u32;
+            if start == end {
+                return None;
+            }
             let f = i as f32 / bands as f32;
             let r = (16.0 + f * 30.0 + drift).clamp(0.0, 255.0) as u8;
             let g = (24.0 + f * 70.0) as u8;
             let b = (64.0 + (1.0 - f) * 90.0) as u8;
-            ((f * h) as i32, rows, [r, g, b])
+            Some((start as i32, end - start, [r, g, b]))
         })
     }
 
@@ -458,6 +465,19 @@ mod tests {
         let next = next_deadline(FRAME_TIME, FRAME_TIME + delay);
         assert_eq!(next, 2 * FRAME_TIME);
         assert_eq!(next_deadline(next, 10 * FRAME_TIME), 10 * FRAME_TIME);
+    }
+
+    #[test]
+    fn sky_covers_every_row_once() {
+        let scene = Scene::new();
+        for height in [0, 1, 17, 48, 49, 600, 1080, 2160] {
+            let mut end = 0;
+            for (y, rows, _) in scene.sky(height) {
+                assert_eq!(y as u32, end);
+                end += rows;
+            }
+            assert_eq!(end, height);
+        }
     }
 
     #[test]
