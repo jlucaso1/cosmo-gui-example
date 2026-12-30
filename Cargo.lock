@@ -13,7 +13,7 @@ dependencies = [
 [[package]]
 name = "cosmo-rs"
 version = "0.1.2"
-source = "git+https://github.com/jlucaso1/cosmo-rs?rev=bc27ba04d8a075cd90af3e4ce6e48bbed4f5ddd2#bc27ba04d8a075cd90af3e4ce6e48bbed4f5ddd2"
+source = "git+https://github.com/jlucaso1/cosmo-rs?rev=f6c09b13ab9f7379b7f5433afb913d3b9304184c#f6c09b13ab9f7379b7f5433afb913d3b9304184c"
 
 [[package]]
 name = "risco"

@@ -12,7 +12,7 @@ name = "cosmo-gui-example"
 path = "src/main.rs"
 
 [dependencies]
-cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "bc27ba04d8a075cd90af3e4ce6e48bbed4f5ddd2", features = ["window", "x11", "wayland", "win32", "macos"] }
+cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "f6c09b13ab9f7379b7f5433afb913d3b9304184c", features = ["window", "x11", "wayland", "win32", "macos"] }
 risco = { git = "https://github.com/jlucaso1/risco", rev = "fb56a111e1f91b64297023f70e22507315c768e9", default-features = false }
 
 [profile.release]
