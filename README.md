@@ -3,7 +3,8 @@
 One scene runs on the CPU or GPU. The GPU build selects Vulkan on
 Linux and Windows, and Metal on macOS. [cosmo-rs](https://github.com/jlucaso1/cosmo-rs)
 owns the window, events and native surface. [Risco](https://github.com/jlucaso1/risco)
-draws the scene. CPU builds omit both GPU renderers.
+draws the scene. Both GPU paths skip depth storage for the flat scene.
+CPU builds omit both GPU renderers.
 
 For Darling, [build the universal executables](#darling-on-linux).
 The regular fat APE includes Apple silicon, Linux and Windows.

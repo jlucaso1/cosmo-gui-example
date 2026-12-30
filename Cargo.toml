@@ -19,7 +19,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cosmo)'] }
 
 [dependencies]
 cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "4d928abd587f6473a070ac399331f7cfe37175b9", features = ["window", "x11", "wayland", "win32", "macos"] }
-risco = { git = "https://github.com/jlucaso1/risco", rev = "e62a982b68c7470a45049d0423262ffa5bfaf64c", default-features = false }
+risco = { git = "https://github.com/jlucaso1/risco", rev = "e317e0f176dc9f9c9d5aacd88b280cf3c7c127e3", default-features = false }
 
 [profile.release]
 lto = "fat"

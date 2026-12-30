@@ -14,7 +14,8 @@ pub fn run(options: WindowOptions<'_>, smoke: Option<u64>) {
     // drop. The framework symbols live for the lifetime of the process.
     let mut target = unsafe { MetalTarget::new(window.layer(), |name| window.resolve(name)) }
         .expect("load Metal");
-    let mut renderer = MetalRenderer::<1>::open(&mut target, false).expect("create Metal renderer");
+    let mut renderer =
+        MetalRenderer::<1>::open_flat(&mut target, false).expect("create Metal renderer");
     println!("GPU backend {}", renderer.name().to_string_lossy());
     super::run_frames(&mut window, smoke, &mut |size, scale, scene| {
         renderer.present(size, scale, scene)
