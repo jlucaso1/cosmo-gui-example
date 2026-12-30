@@ -18,7 +18,7 @@ gpu = ["cosmo-rs/vulkan", "risco/vulkan-host"]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cosmo)'] }
 
 [dependencies]
-cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "074025d914769e4ed4ae9debcda068695d98f186", features = ["window", "x11", "wayland", "win32", "macos"] }
+cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "1fc38a05f4a22d26035fdacaf64d2148cfd429c9", features = ["window", "x11", "wayland", "win32", "macos"] }
 risco = { git = "https://github.com/jlucaso1/risco", rev = "064438ac440f01ce25539bd425a7aecad73db512", default-features = false }
 
 [profile.release]
