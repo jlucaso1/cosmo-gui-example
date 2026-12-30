@@ -1,2 +1,4 @@
 /target
 .cargo/config.toml
+/targets/x86_64-unknown-linux-cosmo.json
+/targets/aarch64-unknown-linux-cosmo.json
