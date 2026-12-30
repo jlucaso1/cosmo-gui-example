@@ -1,7 +1,7 @@
 //! Cross-platform GUI example: one APE binary for Linux, Windows, macOS
 //! and the BSDs.
 //!
-//! The same scene feeds a CPU framebuffer or a Vulkan swapchain.
+//! The same scene feeds a CPU framebuffer, a Vulkan swapchain or a Metal layer.
 //!
 //! Controls: mouse moves the orb, click bursts particles, Space pauses,
 //! Esc or Q closes. `COSMO_GUI_SMOKE=<frames>` renders that many frames
@@ -9,16 +9,13 @@
 
 use std::time::Duration;
 
-use cosmo::window::{Event, FrameClock, WindowOptions};
 use risco::{Batch, DrawResult, Point, Rect};
 #[cfg(any(test, not(feature = "gpu")))]
 use risco::{PixelFormat, SurfaceMut};
-#[cfg(all(feature = "gpu", not(cosmo)))]
-compile_error!("The portable Vulkan backend requires cargo cosmo build --features gpu");
-
-const KEY_ESC: u32 = 1;
-const KEY_Q: u32 = 16;
-const KEY_SPACE: u32 = 57;
+#[cfg(all(feature = "gpu", any(cosmo, target_os = "macos")))]
+mod gpu;
+#[cfg(all(feature = "gpu", not(any(cosmo, target_os = "macos", test))))]
+compile_error!("Use cargo cosmo build --features gpu outside macOS");
 
 #[derive(Clone, Copy)]
 struct Particle {
@@ -116,6 +113,24 @@ impl Scene {
             let b = (64.0 + (1.0 - f) * 90.0) as u8;
             ((f * h) as i32, rows, [r, g, b])
         })
+    }
+
+    #[cfg(any(test, not(feature = "gpu")))]
+    fn paint(&self, mut frame: cosmo::window::Framebuffer<'_>, batch: &Batch) {
+        let (width, height, stride) = (frame.width, frame.height, frame.stride);
+        let mut target = SurfaceMut::new_with_format(
+            frame.as_bytes_mut(),
+            width,
+            height,
+            stride as usize * 4,
+            PixelFormat::Bgra8Premultiplied,
+        )
+        .expect("external framebuffer");
+        #[cfg(not(feature = "gpu"))]
+        for (y, rows, rgb) in self.sky(height) {
+            target.fill_rgb_rect(0, y, width, rows, rgb);
+        }
+        target.draw_batch(batch);
     }
 
     fn render(&self, batch: &mut Batch, width: u32, height: u32, fps: u32) -> DrawResult {
@@ -279,7 +294,7 @@ fn next_deadline(previous: Duration, now: Duration) -> Duration {
     }
 }
 
-#[cfg(any(not(feature = "gpu"), cosmo))]
+#[cfg(any(not(feature = "gpu"), cosmo, target_os = "macos"))]
 fn main() {
     let os = cosmo::os::Os::current();
     println!("cosmo-gui-example running on {os:?}");
@@ -287,39 +302,36 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok());
 
-    let options = WindowOptions {
+    let options = cosmo::window::WindowOptions {
         title: "cosmo-gui-example",
         width: 960,
         height: 600,
     };
     #[cfg(not(feature = "gpu"))]
-    let mut window = cosmo::window::open(options).expect("open window");
-    #[cfg(all(feature = "gpu", cosmo))]
-    let mut window = cosmo::window::vulkan::open(options).expect("open Vulkan window");
+    run_frames(
+        &mut *cosmo::window::open(options).expect("open window"),
+        smoke_frames,
+    );
+    #[cfg(feature = "gpu")]
+    gpu::run(options, smoke_frames);
+}
+
+#[cfg(any(not(feature = "gpu"), cosmo, target_os = "macos"))]
+fn run_frames(
+    #[cfg(not(feature = "gpu"))] window: &mut dyn cosmo::window::Window,
+    #[cfg(feature = "gpu")] window: &mut dyn cosmo::window::gpu::Events,
+    smoke_frames: Option<u64>,
+    #[cfg(feature = "gpu")] present: &mut gpu::Present<'_>,
+) {
+    use cosmo::window::{Event, FrameClock};
+
+    const KEY_ESC: u32 = 1;
+    const KEY_Q: u32 = 16;
+    const KEY_SPACE: u32 = 57;
+
     let (mut w, mut h) = window.size();
     #[cfg(not(feature = "gpu"))]
     let mut scratch = Vec::new();
-    #[cfg(all(feature = "gpu", cosmo))]
-    let mut target = unsafe {
-        // The target borrows this window's instance, surface and entry points.
-        // Reverse drop order releases the renderer before the window.
-        risco::VulkanTarget::new(
-            window.instance(),
-            window.surface(),
-            match os {
-                #[cfg(target_arch = "x86_64")]
-                cosmo::os::Os::Windows => risco::CallingConvention::Win64,
-                _ => risco::CallingConvention::C,
-            },
-            |name| window.resolve(name),
-        )
-        .expect("load Vulkan commands")
-    };
-    #[cfg(all(feature = "gpu", cosmo))]
-    let mut renderer = risco::VulkanRenderer::<1>::open_flat(&mut target, [w as i32, h as i32])
-        .expect("create Vulkan renderer");
-    #[cfg(all(feature = "gpu", cosmo))]
-    println!("Vulkan device {}", renderer.name().to_string_lossy());
     let mut batch = Batch::default();
     let mut scene = Scene::new();
 
@@ -389,30 +401,23 @@ fn main() {
             dt
         });
         scene.render(&mut batch, w, h, fps).expect("build frame");
-        #[cfg(all(feature = "gpu", cosmo))]
-        renderer
-            .present(
-                [w as i32, h as i32],
-                &risco::Composition::flat(&batch, [0, 0, 0, 255]),
-            )
-            .expect("present Vulkan frame");
+        #[cfg(feature = "gpu")]
+        match present(
+            [w as i32, h as i32],
+            window.scale_factor(),
+            &risco::Composition::flat(&batch, [0, 0, 0, 255]),
+        ) {
+            Ok(()) => {}
+            Err(risco::Error::DrawableUnavailable) if smoke_frames.is_none() => {
+                waiting = false;
+                std::thread::sleep(FRAME_TIME);
+                continue;
+            }
+            Err(error) => panic!("present frame: {error:?}"),
+        }
         #[cfg(not(feature = "gpu"))]
         window
-            .draw(&mut scratch, &mut |mut frame| {
-                let (width, height, stride) = (frame.width, frame.height, frame.stride);
-                let mut target = SurfaceMut::new_with_format(
-                    frame.as_bytes_mut(),
-                    width,
-                    height,
-                    stride as usize * 4,
-                    PixelFormat::Bgra8Premultiplied,
-                )
-                .expect("external framebuffer");
-                for (y, rows, rgb) in scene.sky(target.height()) {
-                    target.fill_rgb_rect(0, y, target.width(), rows, rgb);
-                }
-                target.draw_batch(&batch);
-            })
+            .draw(&mut scratch, &mut |frame| scene.paint(frame, &batch))
             .expect("present frame");
 
         frames += 1;
@@ -460,28 +465,23 @@ mod tests {
         let mut scene = Scene::new();
         scene.burst(100.0, 100.0);
         scene.step(1.0 / 60.0);
-        let mut pixels = vec![0u8; 320 * 200 * 4];
-        {
-            let mut target = SurfaceMut::new_with_format(
-                &mut pixels,
-                320,
-                200,
-                320 * 4,
-                PixelFormat::Bgra8Premultiplied,
-            )
-            .unwrap();
-            let mut batch = Batch::default();
-            scene.render(&mut batch, 320, 200, 60).unwrap();
-            #[cfg(not(feature = "gpu"))]
-            for (y, rows, rgb) in scene.sky(target.height()) {
-                target.fill_rgb_rect(0, y, target.width(), rows, rgb);
-            }
-            target.draw_batch(&batch);
-        }
-        let pixels = pixels.as_chunks::<4>().0;
-        let row = &pixels[100 * 320..];
+        let mut batch = Batch::default();
+        scene.render(&mut batch, 320, 200, 60).unwrap();
+        let mut pixels = vec![0; 321 * 200];
+        scene.paint(
+            cosmo::window::Framebuffer {
+                pixels: &mut pixels,
+                width: 320,
+                height: 200,
+                stride: 321,
+            },
+            &batch,
+        );
+        assert_eq!(pixels[319], 0xff10189a, "sky must stay blue in ARGB");
+        assert!(pixels.as_chunks::<321>().0.iter().all(|row| row[320] == 0));
+        let row = &pixels[100 * 321..];
         assert_ne!(row[160], row[0], "missing color wheel");
-        let lit = pixels.iter().filter(|p| p[3] > 0).count();
+        let lit = pixels.iter().filter(|&&p| p >> 24 != 0).count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
     }
 
