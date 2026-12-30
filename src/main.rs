@@ -3,8 +3,10 @@
 //!
 //! The window, input and present come from cosmo-rs (X11/Wayland wire
 //! protocols, Win32, AppKit — no SDL, no Qt, no host libraries on Linux).
-//! Every pixel is rendered on the CPU by risco's `Offscreen` rasterizer
-//! and handed to cosmo as a framebuffer.
+//! Every pixel is rendered on the CPU by risco into an external
+//! framebuffer (`SurfaceMut`, BGRA premultiplied) that cosmo presents
+//! as-is. Neither library knows about the other; this crate is the
+//! only place wiring them.
 //!
 //! Controls: mouse moves the orb, click bursts particles, Space pauses,
 //! Esc or Q closes. `COSMO_GUI_SMOKE=<frames>` renders that many frames
@@ -13,7 +15,7 @@
 use std::time::{Duration, Instant};
 
 use cosmo::window::{Event, Framebuffer, WindowOptions};
-use risco::{Batch, Offscreen, Point, Rect};
+use risco::{Batch, PixelFormat, Point, Rect, SurfaceMut};
 
 const KEY_ESC: u32 = 1;
 const KEY_Q: u32 = 16;
@@ -84,7 +86,7 @@ impl Scene {
         self.particles.retain(|p| p.life > 0.0);
     }
 
-    fn render(&self, target: &mut Offscreen, fps: u32) {
+    fn render(&self, target: &mut SurfaceMut<'_>, fps: u32) {
         let (w, h) = (target.width() as f32, target.height() as f32);
         // Vertical gradient sky, animated hue drift.
         let bands = 48;
@@ -163,7 +165,7 @@ impl Scene {
     }
 }
 
-fn disc(target: &mut Offscreen, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
+fn disc(target: &mut SurfaceMut<'_>, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
     let mut batch = Batch::default();
     {
         let mut canvas = batch.canvas();
@@ -190,7 +192,7 @@ fn disc(target: &mut Offscreen, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
 }
 
 /// Seven-segment digit rendering: text without a font dependency.
-fn draw_number(target: &mut Offscreen, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
+fn draw_number(target: &mut SurfaceMut<'_>, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
     const SEGMENTS: [[bool; 7]; 10] = [
         [true, true, true, true, true, true, false],
         [false, true, true, false, false, false, false],
@@ -259,7 +261,9 @@ fn main() {
     })
     .expect("open window");
     let (mut w, mut h) = window.size();
-    let mut target = Offscreen::new(w.max(1), h.max(1)).expect("offscreen target");
+    // The only wiring between the two libraries: risco renders into
+    // this buffer as BGRA premultiplied bytes, cosmo presents the same
+    // memory as 0xAARRGGBB pixels. No copy, no conversion.
     let mut pixels = vec![0u32; (w * h) as usize];
     let mut scene = Scene::new();
 
@@ -301,18 +305,26 @@ fn main() {
         if let Some((nw, nh)) = resized.filter(|&(nw, nh)| nw > 0 && nh > 0 && (nw, nh) != (w, h)) {
             w = nw;
             h = nh;
-            target.resize(w, h).expect("resize target");
             pixels.resize((w * h) as usize, 0);
         }
 
         scene.step(dt);
-        scene.render(&mut target, fps);
-        // risco RGBA8 premultiplied -> cosmo 0xAARRGGBB.
-        for (dst, src) in pixels.iter_mut().zip(target.pixels().as_chunks::<4>().0) {
-            *dst = u32::from(src[3]) << 24
-                | u32::from(src[0]) << 16
-                | u32::from(src[1]) << 8
-                | u32::from(src[2]);
+        {
+            // SAFETY: pixels is w*h u32s; the byte view covers exactly
+            // that allocation, alignment only shrinks, and the borrow
+            // ends before present reads the same memory as u32s.
+            let bytes = unsafe {
+                std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), pixels.len() * 4)
+            };
+            let mut target = SurfaceMut::new_with_format(
+                bytes,
+                w,
+                h,
+                w as usize * 4,
+                PixelFormat::Bgra8Premultiplied,
+            )
+            .expect("external framebuffer");
+            scene.render(&mut target, fps);
         }
         let frame = Framebuffer {
             pixels: &mut pixels,
@@ -355,15 +367,22 @@ mod tests {
         let mut scene = Scene::new();
         scene.burst(100.0, 100.0);
         scene.step(1.0 / 60.0);
-        let mut target = Offscreen::new(320, 200).unwrap();
-        scene.render(&mut target, 60);
-        let lit = target
-            .pixels()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|p| p[3] > 0)
-            .count();
+        let mut pixels = vec![0u32; 320 * 200];
+        {
+            let bytes = unsafe {
+                std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), pixels.len() * 4)
+            };
+            let mut target = SurfaceMut::new_with_format(
+                bytes,
+                320,
+                200,
+                320 * 4,
+                PixelFormat::Bgra8Premultiplied,
+            )
+            .unwrap();
+            scene.render(&mut target, 60);
+        }
+        let lit = pixels.iter().filter(|p| *p >> 24 > 0).count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
     }
 

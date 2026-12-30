@@ -7,7 +7,12 @@ Linux, Windows, macOS and the BSDs.
   — X11/Wayland wire protocols, Win32, AppKit. No SDL, no Qt, no host
   libraries on Linux.
 - Rendering: [risco](https://github.com/jlucaso1/risco) CPU rasterizer
-  (`Offscreen`), zero dependencies, pixels handed to cosmo per frame.
+  drawing into an external framebuffer (`SurfaceMut`,
+  `PixelFormat::Bgra8Premultiplied`), zero dependencies. Risco knows
+  nothing about windows or OSes; cosmo knows nothing about drawing.
+  This crate is the only place wiring them: risco writes BGRA
+  premultiplied bytes into the same memory cosmo presents as
+  `0xAARRGGBB` pixels, with no copy and no conversion.
 - Scene: animated gradient, rotating triangle fan, bouncing squares,
   pointer orb, click particle bursts, seven-segment FPS counter.
 

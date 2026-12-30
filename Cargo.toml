@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", features = ["window", "x11", "wayland", "win32", "macos"] }
-risco = { git = "https://github.com/jlucaso1/risco", default-features = false }
+risco = { git = "https://github.com/jlucaso1/risco", rev = "fb56a111e1f91b64297023f70e22507315c768e9", default-features = false }
 
 [profile.release]
 lto = "fat"

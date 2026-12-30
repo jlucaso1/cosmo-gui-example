@@ -18,4 +18,4 @@ source = "git+https://github.com/jlucaso1/cosmo-rs#dbae1d0eef478577adfef56025f7c
 [[package]]
 name = "risco"
 version = "0.1.0"
-source = "git+https://github.com/jlucaso1/risco#fb56a111e1f91b64297023f70e22507315c768e9"
+source = "git+https://github.com/jlucaso1/risco?rev=fb56a111e1f91b64297023f70e22507315c768e9#fb56a111e1f91b64297023f70e22507315c768e9"
