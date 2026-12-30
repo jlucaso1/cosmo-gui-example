@@ -13,6 +13,13 @@ Move the mouse to control the orb, click to emit particles, press Space
 to pause, and press Esc or Q to quit. The interactive loop waits for events while paused or suspended.
 The window requests 960 by 600. Metal uses the backing resolution on Retina displays. On Wayland the compositor controls placement and decorations.
 
+## Nightly download
+
+Every commit on `main` replaces the single
+[nightly prerelease](https://github.com/jlucaso1/cosmo-gui-example/releases/tag/nightly).
+Its zip contains the fat APE binaries `cosmo-gui-example-cpu` and
+`cosmo-gui-example-gpu`, both without a file extension.
+
 ## Build both variants
 
 Install the pinned Rust toolchain and cargo-cosmo. Run these commands

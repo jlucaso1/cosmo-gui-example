@@ -1,0 +1,62 @@
+name: Nightly
+
+# Every commit on main replaces the single "nightly" prerelease with a zip
+# holding the fat APE builds: cosmo-gui-example-cpu and cosmo-gui-example-gpu,
+# both without a file extension.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    name: Build CPU and GPU APEs and replace the nightly release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned nightly
+        run: |
+          rustup toolchain install nightly-2026-11-13 --component rust-src
+          rustup default nightly-2026-11-13
+      - name: Cache cosmocc
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/cosmo-rs
+          key: cosmocc-4.0.2
+      - name: Build CPU and GPU APEs with cargo-cosmo
+        run: |
+          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev bc0467bc9678f4d176eff166d788032302feb70e --locked cargo-cosmo
+          cargo cosmo init
+          mkdir -p dist
+          cargo cosmo build --fat
+          cp target/cosmo/cosmo-gui-example.com dist/cosmo-gui-example-cpu
+          cargo cosmo build --fat --features gpu
+          cp target/cosmo/cosmo-gui-example.com dist/cosmo-gui-example-gpu
+          chmod +x dist/cosmo-gui-example-cpu dist/cosmo-gui-example-gpu
+          wc -c dist/cosmo-gui-example-cpu dist/cosmo-gui-example-gpu
+      - name: Package both binaries in one zip
+        run: |
+          cd dist
+          zip -9 ../cosmo-gui-example-nightly.zip cosmo-gui-example-cpu cosmo-gui-example-gpu
+          cd ..
+          unzip -l cosmo-gui-example-nightly.zip
+          test "$(unzip -Z1 cosmo-gui-example-nightly.zip | sort | tr '\n' ' ')" = \
+            "cosmo-gui-example-cpu cosmo-gui-example-gpu "
+      - name: Replace the nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly cosmo-gui-example-nightly.zip \
+            --title "Nightly" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --notes "Nightly build of $GITHUB_SHA. The zip contains the fat APE binaries cosmo-gui-example-cpu and cosmo-gui-example-gpu (no file extension). Run with sh on Linux/macOS or directly on Windows."
+          gh release view nightly
