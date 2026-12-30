@@ -29,7 +29,26 @@ struct Particle {
     life: f32,
 }
 
+struct Wedge {
+    start: (f32, f32),
+    end: (f32, f32),
+}
+
+impl Wedge {
+    fn new(i: usize) -> Self {
+        let start = i as f32 * std::f32::consts::TAU / 20.0;
+        // Keep both rounded endpoints. Computing the end as (i+1)*step
+        // can move an edge across a pixel center.
+        let end = start + std::f32::consts::TAU / 20.0;
+        Self {
+            start: start.sin_cos(),
+            end: end.sin_cos(),
+        }
+    }
+}
+
 struct Scene {
+    disc: [Wedge; 20],
     t: f32,
     pointer: (f32, f32),
     particles: Vec<Particle>,
@@ -40,6 +59,7 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         Self {
+            disc: std::array::from_fn(Wedge::new),
             t: 0.0,
             pointer: (480.0, 300.0),
             particles: Vec::new(),
@@ -153,10 +173,11 @@ impl Scene {
 
         // Pointer orb with a soft ring.
         let (px, py) = self.pointer;
+        let pulse = (self.t * 4.0).sin() * 2.0;
         for ring in (0..5).rev() {
-            let r = 10.0 + ring as f32 * 7.0 + (self.t * 4.0).sin() * 2.0;
+            let r = 10.0 + ring as f32 * 7.0 + pulse;
             let alpha = 40 + (4 - ring) * 45;
-            disc(batch, px, py, r, [255, 230, 150, alpha as u8]);
+            disc(&self.disc, batch, px, py, r, [255, 230, 150, alpha as u8]);
         }
         // Particles.
         for p in &self.particles {
@@ -179,27 +200,17 @@ impl Scene {
     }
 }
 
-fn disc(batch: &mut Batch, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
-    {
-        let mut canvas = batch.canvas();
-        for i in 0..20 {
-            let a0 = i as f32 * std::f32::consts::TAU / 20.0;
-            let a1 = a0 + std::f32::consts::TAU / 20.0;
-            let _ = canvas.triangle(
-                [
-                    Point { x: cx, y: cy },
-                    Point {
-                        x: cx + a0.cos() * r,
-                        y: cy + a0.sin() * r,
-                    },
-                    Point {
-                        x: cx + a1.cos() * r,
-                        y: cy + a1.sin() * r,
-                    },
-                ],
-                rgba,
-            );
-        }
+fn disc(wedges: &[Wedge], batch: &mut Batch, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
+    let mut canvas = batch.canvas();
+    let point = |(sin, cos): (f32, f32)| Point {
+        x: cx + cos * r,
+        y: cy + sin * r,
+    };
+    for wedge in wedges {
+        let _ = canvas.triangle(
+            [Point { x: cx, y: cy }, point(wedge.start), point(wedge.end)],
+            rgba,
+        );
     }
 }
 
