@@ -12,9 +12,9 @@
 //! Esc or Q closes. `COSMO_GUI_SMOKE=<frames>` renders that many frames
 //! and exits (CI uses it on every runner and under Xvfb for the APE).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use cosmo::window::{Event, Framebuffer, WindowOptions};
+use cosmo::window::{Event, FrameClock, Framebuffer, WindowOptions};
 use risco::{Batch, PixelFormat, Point, Rect, SurfaceMut};
 
 const KEY_ESC: u32 = 1;
@@ -247,6 +247,17 @@ fn hsv(h: f32) -> [u8; 3] {
     [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
 }
 
+const FRAME_TIME: Duration = Duration::from_nanos(1_000_000_000 / 240);
+
+fn next_deadline(previous: Duration, now: Duration) -> Duration {
+    let next = previous + FRAME_TIME;
+    if now.saturating_sub(next) >= FRAME_TIME {
+        now
+    } else {
+        next
+    }
+}
+
 fn main() {
     let os = cosmo::os::Os::current();
     println!("cosmo-gui-example running on {os:?}");
@@ -270,13 +281,16 @@ fn main() {
     let mut frames: u64 = 0;
     let mut fps = 0u32;
     let mut fps_frames = 0u32;
-    let mut fps_since = Instant::now();
-    let mut last = Instant::now();
+    let paced = smoke_frames.is_none() || std::env::var_os("COSMO_GUI_PACED").is_some();
+    let clock = FrameClock::start();
+    let mut fps_since = Duration::ZERO;
+    let mut last = Duration::ZERO;
+    let mut deadline = Duration::ZERO;
     let mut running = true;
 
     while running {
-        let now = Instant::now();
-        let dt = now.duration_since(last).as_secs_f32().min(0.05);
+        let now = clock.elapsed();
+        let dt = now.saturating_sub(last).as_secs_f32().min(0.05);
         last = now;
 
         let mut resized = None;
@@ -302,6 +316,9 @@ fn main() {
                 _ => {}
             })
             .expect("poll events");
+        if !running {
+            break;
+        }
         if let Some((nw, nh)) = resized.filter(|&(nw, nh)| nw > 0 && nh > 0 && (nw, nh) != (w, h)) {
             w = nw;
             h = nh;
@@ -336,22 +353,22 @@ fn main() {
 
         frames += 1;
         fps_frames += 1;
-        if fps_since.elapsed() >= Duration::from_millis(500) {
-            fps = (fps_frames as f32 / fps_since.elapsed().as_secs_f32()) as u32;
+        let finished = clock.elapsed();
+        let interval = finished.saturating_sub(fps_since);
+        if interval >= Duration::from_millis(500) {
+            fps = (fps_frames as f64 / interval.as_secs_f64()).round() as u32;
             fps_frames = 0;
-            fps_since = Instant::now();
+            fps_since = finished;
         }
-        if let Some(limit) = smoke_frames {
-            if frames >= limit {
-                println!("smoke ok: {frames} frames at {w}x{h}, last fps {fps}");
-                break;
-            }
-        } else {
-            // Cap at ~240 fps so an idle demo does not spin a core.
-            let spent = last.elapsed();
-            let budget = Duration::from_micros(4_166);
-            if spent < budget {
-                std::thread::sleep(budget - spent);
+        if smoke_frames.is_some_and(|limit| frames >= limit) {
+            let average = frames as f64 / finished.as_secs_f64();
+            println!("smoke ok: {frames} frames at {w}x{h}, average fps {average:.1}");
+            break;
+        }
+        if paced {
+            deadline = next_deadline(deadline, finished);
+            if let Some(delay) = deadline.checked_sub(finished) {
+                std::thread::sleep(delay);
             }
         }
     }
@@ -361,6 +378,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deadlines_absorb_oversleep_and_reset_after_stalls() {
+        let delay = Duration::from_micros(400);
+        let next = next_deadline(FRAME_TIME, FRAME_TIME + delay);
+        assert_eq!(next, 2 * FRAME_TIME);
+        assert_eq!(next_deadline(next, 10 * FRAME_TIME), 10 * FRAME_TIME);
+    }
 
     #[test]
     fn scene_renders_nonempty_frame() {

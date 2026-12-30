@@ -44,6 +44,8 @@ Native build (host OS only): `cargo run --release`.
 `COSMO_GUI_SMOKE=<frames>` renders that many frames and exits; CI uses it
 on Linux (Xvfb), Windows and macOS runners. CI also runs the same APE
 under Xvfb and on Windows.
+Set `COSMO_GUI_PACED=1` alongside `COSMO_GUI_SMOKE` to measure the same
+240 FPS limit used by the interactive loop.
 
 ## License
 
