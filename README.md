@@ -20,7 +20,7 @@ from the checkout. Each build writes the same output name, so save a copy
 before changing features.
 
 ```sh
-cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 4d928abd587f6473a070ac399331f7cfe37175b9 --locked cargo-cosmo
+cargo install --git https://github.com/jlucaso1/cosmo-rs --rev bc0467bc9678f4d176eff166d788032302feb70e --locked cargo-cosmo
 cargo cosmo build --fat
 cp target/cosmo/cosmo-gui-example.com target/cosmo/cosmo-gui-example-cpu.com
 cargo cosmo build --fat --features gpu
@@ -67,12 +67,12 @@ Close each window before starting the next command. The launcher resolves
 Linux symlinks before entering Darling. The same files work with `sh $cpu`,
 `sh $gpu`, `wine $cpu` and `wine $gpu`.
 
-When both Wayland and a local XWayland socket are available, the universal
-CPU build uses XWayland. This keeps the requested 960 × 600 pixels on KDE
-at 150% scaling. Darling otherwise rounds the Wayland backing scale up to
-2× and resamples the CPU bitmap. Metal keeps Darling's display selection.
-To try native Wayland for one run, use
-`env DARLING_APPKIT_BACKEND=wayland ./tools/run-darling.sh $cpu`.
+On Wayland, Darling uses its native AppKit backend. The executable leaves
+display selection to Darling. A CPU window requests 960 × 600 display
+pixels and draws at the backing resolution reported by AppKit. At 150%
+scaling this can mean a 640 × 400 point window with a 1280 × 800 bitmap.
+The compositor samples the bitmap to the visible size. To require a test
+without an X display, use `env -u DISPLAY ./tools/run-darling.sh $cpu`.
 
 The 2026-12-29 nightly uses LLVM 21 and a Vulkan driver for Metal.
 The June 2026 stable build lacks required Metal methods and interprets

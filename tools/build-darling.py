@@ -18,29 +18,9 @@ DARWIN = "x86_64-apple-darwin"
 PRELUDE = r'''if [ -d /Applications ] && [ "$(uname -sm)" = "Darwin x86_64" ]; then
   p=$(mktemp -d "${TMPDIR:-/tmp}/cosmo.XXXXXXXX") || exit 1
   trap 'rm -f "$p/app"; rmdir "$p"' EXIT
-%(display)s  /usr/bin/unzip -p "$0" macos-x86_64 >"$p/app" && chmod 700 "$p/app" && "$p/app" "$@"
+  /usr/bin/unzip -p "$0" macos-x86_64 >"$p/app" && chmod 700 "$p/app" && "$p/app" "$@"
   exit $?
 fi'''
-
-
-# At fractional Wayland scales Darling rounds the backing scale up to a
-# whole number and resamples the CPU bitmap. Prefer a local XWayland socket
-# for pixel-sized CPU windows. Metal keeps Darling's own backend selection.
-CPU_DISPLAY = r'''  if [ -n "$WAYLAND_DISPLAY" ] && [ -z "$DARLING_APPKIT_BACKEND" ]; then
-    case "$DISPLAY" in
-      :[0-9]*)
-        d=${DISPLAY#:}
-        if [ -S "/Volumes/SystemRoot/tmp/.X11-unix/X${d%%.*}" ]; then
-          export DARLING_APPKIT_BACKEND=x11
-        fi
-        ;;
-    esac
-  fi
-'''
-
-
-def prelude(gpu):
-    return PRELUDE % {"display": "" if gpu else CPU_DISPLAY}
 
 
 def build_native(features):
@@ -90,7 +70,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
         ape = Path(work) / output.name
         subprocess.run([
-            "sh", tools / "apelink", "-S", prelude(gpu), "-o", ape,
+            "sh", tools / "apelink", "-S", PRELUDE, "-o", ape,
             "-l", tools / "ape-x86_64.elf", "-l", tools / "ape-aarch64.elf",
             "-M", tools / "ape-m1.c",
             TARGET / "x86_64-unknown-linux-cosmo/release" / f"{APP}.com.dbg",

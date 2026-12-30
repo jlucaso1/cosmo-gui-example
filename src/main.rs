@@ -47,7 +47,7 @@ impl Wedge {
 struct Scene {
     disc: [Wedge; 20],
     t: f32,
-    pointer: (f32, f32),
+    pointer: Option<(f32, f32)>,
     particles: Vec<Particle>,
     paused: bool,
     seed: u32,
@@ -58,7 +58,7 @@ impl Scene {
         Self {
             disc: std::array::from_fn(Wedge::new),
             t: 0.0,
-            pointer: (480.0, 300.0),
+            pointer: None,
             particles: Vec::new(),
             paused: false,
             seed: 0x9E37_79B9,
@@ -187,7 +187,7 @@ impl Scene {
         }
 
         // Pointer orb with a soft ring.
-        let (px, py) = self.pointer;
+        let (px, py) = self.pointer.unwrap_or((w * 0.5, h * 0.5));
         let pulse = (self.t * 4.0).sin() * 2.0;
         for ring in (0..5).rev() {
             let r = 10.0 + ring as f32 * 7.0 + pulse;
@@ -370,7 +370,7 @@ fn run_frames(
             .poll(&mut |event| match event {
                 Event::Close => running = false,
                 Event::Resize { width, height } => resized = Some((width, height)),
-                Event::PointerMotion { x, y } => scene.pointer = (x as f32, y as f32),
+                Event::PointerMotion { x, y } => scene.pointer = Some((x as f32, y as f32)),
                 Event::PointerButton {
                     pressed: true,
                     x,

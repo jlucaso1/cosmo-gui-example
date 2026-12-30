@@ -31,9 +31,6 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo test --features gpu
-      - name: Check Darling CPU and Metal display selection
-        if: runner.os == 'Linux'
-        run: python3 tools/test-darling.py
       - name: Run GUI smoke on runner desktop (macOS/Windows)
         if: matrix.os != 'ubuntu-latest'
         shell: bash
@@ -64,7 +61,7 @@ jobs:
           key: cosmocc-4.0.2
       - name: Build APE with cargo-cosmo (the consumer route)
         run: |
-          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev 4d928abd587f6473a070ac399331f7cfe37175b9 --locked cargo-cosmo
+          cargo install --git https://github.com/jlucaso1/cosmo-rs --rev bc0467bc9678f4d176eff166d788032302feb70e --locked cargo-cosmo
           cargo cosmo init
           cargo cosmo build --fat
           cp target/cosmo/cosmo-gui-example.com target/cosmo-gui-example.com
