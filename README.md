@@ -42,7 +42,8 @@ sh target/cosmo/cosmo-gui-example.com
 Native build (host OS only): `cargo run --release`.
 
 `COSMO_GUI_SMOKE=<frames>` renders that many frames and exits; CI uses it
-on Linux (Xvfb), Windows and macOS runners, and for the APE under Xvfb.
+on Linux (Xvfb), Windows and macOS runners. CI also runs the same APE
+under Xvfb and on Windows.
 
 ## License
 

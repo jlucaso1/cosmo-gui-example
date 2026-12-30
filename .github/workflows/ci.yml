@@ -75,3 +75,22 @@ jobs:
         with:
           name: cosmo-gui-example-ape
           path: target/cosmo-gui-example.com
+
+  ape-windows:
+    name: Run the Linux-built APE on Windows
+    needs: ape
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cosmo-gui-example-ape
+      - name: Open, render and close the APE
+        env:
+          COSMO_GUI_SMOKE: "30"
+        shell: pwsh
+        run: |
+          .\cosmo-gui-example.com | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0 -or $output -notcontains 'closed after 30 frames') {
+            throw 'The Windows APE did not complete the frame loop'
+          }
