@@ -3,7 +3,7 @@ name = "cosmo-gui-example"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Cross-platform GUI example: one APE binary, cosmo-rs window, risco CPU rendering"
+description = "Cross-platform GUI example: one APE binary, cosmo-rs window, risco CPU or Vulkan rendering"
 repository = "https://github.com/jlucaso1/cosmo-gui-example"
 publish = false
 
@@ -11,9 +11,15 @@ publish = false
 name = "cosmo-gui-example"
 path = "src/main.rs"
 
+[features]
+gpu = ["cosmo-rs/vulkan", "risco/vulkan-host"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cosmo)'] }
+
 [dependencies]
-cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "1edc980ef96f68ec43a023f5d824a850795e146f", features = ["window", "x11", "wayland", "win32", "macos"] }
-risco = { git = "https://github.com/jlucaso1/risco", rev = "fb56a111e1f91b64297023f70e22507315c768e9", default-features = false }
+cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", rev = "0317e00c26513e05a275628c1cfe0019800d7b4f", features = ["window", "x11", "wayland", "win32", "macos"] }
+risco = { git = "https://github.com/jlucaso1/risco", rev = "7cbb32ba6363ad082713aed724b78ae70a996f06", default-features = false }
 
 [profile.release]
 lto = "fat"

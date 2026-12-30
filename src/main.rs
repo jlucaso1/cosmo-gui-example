@@ -1,12 +1,7 @@
 //! Cross-platform GUI example: one APE binary for Linux, Windows, macOS
 //! and the BSDs.
 //!
-//! The window, input and present come from cosmo-rs (X11/Wayland wire
-//! protocols, Win32, AppKit — no SDL, no Qt, no host libraries on Linux).
-//! Every pixel is rendered on the CPU by risco into an external
-//! framebuffer (`SurfaceMut`, BGRA premultiplied) that cosmo presents
-//! as-is. Neither library knows about the other; this crate is the
-//! only place wiring them.
+//! The same scene feeds a CPU framebuffer or a Vulkan swapchain.
 //!
 //! Controls: mouse moves the orb, click bursts particles, Space pauses,
 //! Esc or Q closes. `COSMO_GUI_SMOKE=<frames>` renders that many frames
@@ -14,8 +9,12 @@
 
 use std::time::Duration;
 
-use cosmo::window::{Event, FrameClock, Framebuffer, WindowOptions};
-use risco::{Batch, PixelFormat, Point, Rect, SurfaceMut};
+use cosmo::window::{Event, FrameClock, WindowOptions};
+use risco::{Batch, Point, Rect};
+#[cfg(any(test, not(feature = "gpu")))]
+use risco::{PixelFormat, SurfaceMut};
+#[cfg(all(feature = "gpu", not(cosmo)))]
+compile_error!("The portable Vulkan backend requires cargo cosmo build --features gpu");
 
 const KEY_ESC: u32 = 1;
 const KEY_Q: u32 = 16;
@@ -86,26 +85,34 @@ impl Scene {
         self.particles.retain(|p| p.life > 0.0);
     }
 
-    fn render(&self, target: &mut SurfaceMut<'_>, fps: u32) {
-        let (w, h) = (target.width() as f32, target.height() as f32);
+    fn sky(&self, height: u32, mut band: impl FnMut(i32, u32, [u8; 3])) {
+        let h = height as f32;
         // Vertical gradient sky, animated hue drift.
         let bands = 48;
+        let drift = (self.t * 0.15).sin() * 18.0;
         for i in 0..bands {
             let f = i as f32 / bands as f32;
-            let drift = (self.t * 0.15).sin() * 18.0;
             let r = (16.0 + f * 30.0 + drift).clamp(0.0, 255.0) as u8;
             let g = (24.0 + f * 70.0) as u8;
             let b = (64.0 + (1.0 - f) * 90.0) as u8;
-            target.fill_rgb_rect(
-                0,
+            band(
                 (f * h) as i32,
-                target.width(),
                 (h / bands as f32).ceil() as u32 + 1,
                 [r, g, b],
             );
         }
+    }
 
-        let mut batch = Batch::default();
+    fn render(&self, batch: &mut Batch, width: u32, height: u32, fps: u32) {
+        batch.clear();
+        let (w, h) = (width as f32, height as f32);
+        #[cfg(feature = "gpu")]
+        self.sky(height, |y, rows, [r, g, b]| {
+            batch
+                .rect(0., y as f32, w, rows as f32, [r, g, b, 255])
+                .expect("sky");
+        });
+
         {
             let mut canvas = batch.canvas();
             // Rotating triangle fan around the center.
@@ -143,30 +150,36 @@ impl Scene {
                 );
             }
         }
-        target.draw_batch(&batch);
 
         // Pointer orb with a soft ring.
         let (px, py) = self.pointer;
         for ring in (0..5).rev() {
             let r = 10.0 + ring as f32 * 7.0 + (self.t * 4.0).sin() * 2.0;
             let alpha = 40 + (4 - ring) * 45;
-            disc(target, px, py, r, [255, 230, 150, alpha as u8]);
+            disc(batch, px, py, r, [255, 230, 150, alpha as u8]);
         }
         // Particles.
         for p in &self.particles {
             let a = (p.life.clamp(0.0, 1.0) * 255.0) as u8;
-            target.fill_rgb_rect(p.x as i32 - 2, p.y as i32 - 2, 4, 4, [255, a, 80]);
+            batch
+                .rect(
+                    p.x.trunc() - 2.,
+                    p.y.trunc() - 2.,
+                    4.,
+                    4.,
+                    [255, a, 80, 255],
+                )
+                .expect("particle");
         }
         // FPS counter, top-left, seven-segment digits.
-        draw_number(target, fps, 16, 16, [240, 248, 255]);
+        draw_number(batch, fps, 16, 16, [240, 248, 255]);
         if self.paused {
-            draw_number(target, 0, 16, 56, [255, 120, 120]);
+            draw_number(batch, 0, 16, 56, [255, 120, 120]);
         }
     }
 }
 
-fn disc(target: &mut SurfaceMut<'_>, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
-    let mut batch = Batch::default();
+fn disc(batch: &mut Batch, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
     {
         let mut canvas = batch.canvas();
         for i in 0..20 {
@@ -188,11 +201,10 @@ fn disc(target: &mut SurfaceMut<'_>, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
             );
         }
     }
-    target.draw_batch(&batch);
 }
 
 /// Seven-segment digit rendering: text without a font dependency.
-fn draw_number(target: &mut SurfaceMut<'_>, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
+fn draw_number(batch: &mut Batch, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
     const SEGMENTS: [[bool; 7]; 10] = [
         [true, true, true, true, true, true, false],
         [false, true, true, false, false, false, false],
@@ -205,15 +217,17 @@ fn draw_number(target: &mut SurfaceMut<'_>, mut n: u32, x: i32, y: i32, rgb: [u8
         [true; 7],
         [true, true, true, true, false, true, true],
     ];
-    let mut digits = Vec::new();
+    let mut digits = [0usize; 10];
+    let mut first = digits.len();
     loop {
-        digits.push((n % 10) as usize);
+        first -= 1;
+        digits[first] = (n % 10) as usize;
         n /= 10;
         if n == 0 {
             break;
         }
     }
-    for (i, d) in digits.iter().rev().enumerate() {
+    for (i, d) in digits[first..].iter().enumerate() {
         let dx = x + i as i32 * 26;
         let s = SEGMENTS[*d];
         let rects = [
@@ -227,7 +241,15 @@ fn draw_number(target: &mut SurfaceMut<'_>, mut n: u32, x: i32, y: i32, rgb: [u8
         ];
         for (on, (rx, ry, rw, rh)) in s.iter().zip(rects) {
             if *on {
-                target.fill_rgb_rect(dx + rx, y + ry, rw, rh, rgb);
+                batch
+                    .rect(
+                        (dx + rx) as f32,
+                        (y + ry) as f32,
+                        rw as f32,
+                        rh as f32,
+                        [rgb[0], rgb[1], rgb[2], 255],
+                    )
+                    .expect("digit");
             }
         }
     }
@@ -258,6 +280,7 @@ fn next_deadline(previous: Duration, now: Duration) -> Duration {
     }
 }
 
+#[cfg(any(not(feature = "gpu"), cosmo))]
 fn main() {
     let os = cosmo::os::Os::current();
     println!("cosmo-gui-example running on {os:?}");
@@ -265,17 +288,40 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok());
 
-    let mut window = cosmo::window::open(WindowOptions {
+    let options = WindowOptions {
         title: "cosmo-gui-example",
         width: 960,
         height: 600,
-    })
-    .expect("open window");
+    };
+    #[cfg(not(feature = "gpu"))]
+    let mut window = cosmo::window::open(options).expect("open window");
+    #[cfg(all(feature = "gpu", cosmo))]
+    let mut window = cosmo::window::vulkan::open(options).expect("open Vulkan window");
     let (mut w, mut h) = window.size();
-    // The only wiring between the two libraries: risco renders into
-    // this buffer as BGRA premultiplied bytes, cosmo presents the same
-    // memory as 0xAARRGGBB pixels. No copy, no conversion.
-    let mut pixels = vec![0u32; (w * h) as usize];
+    #[cfg(not(feature = "gpu"))]
+    let mut pixels = vec![0u32; w as usize * h as usize];
+    #[cfg(all(feature = "gpu", cosmo))]
+    let mut target = unsafe {
+        // The target borrows this window's instance, surface and entry points.
+        // Reverse drop order releases the renderer before the window.
+        risco::VulkanTarget::new(
+            window.instance(),
+            window.surface(),
+            match os {
+                #[cfg(target_arch = "x86_64")]
+                cosmo::os::Os::Windows => risco::CallingConvention::Win64,
+                _ => risco::CallingConvention::C,
+            },
+            |name| window.resolve(name),
+        )
+        .expect("load Vulkan commands")
+    };
+    #[cfg(all(feature = "gpu", cosmo))]
+    let mut renderer = risco::VulkanRenderer::<1>::open(&mut target, [w as i32, h as i32])
+        .expect("create Vulkan renderer");
+    #[cfg(all(feature = "gpu", cosmo))]
+    println!("Vulkan device {}", renderer.name().to_string_lossy());
+    let mut batch = Batch::default();
     let mut scene = Scene::new();
 
     let mut frames: u64 = 0;
@@ -322,10 +368,29 @@ fn main() {
         if let Some((nw, nh)) = resized.filter(|&(nw, nh)| nw > 0 && nh > 0 && (nw, nh) != (w, h)) {
             w = nw;
             h = nh;
-            pixels.resize((w * h) as usize, 0);
+            #[cfg(not(feature = "gpu"))]
+            pixels.resize(w as usize * h as usize, 0);
         }
 
-        scene.step(dt);
+        // A fixed simulation step gives both smoke variants the same poses.
+        scene.step(if smoke_frames.is_some() {
+            1.0 / 60.0
+        } else {
+            dt
+        });
+        scene.render(&mut batch, w, h, fps);
+        #[cfg(all(feature = "gpu", cosmo))]
+        renderer
+            .present(
+                [w as i32, h as i32],
+                &risco::Composition {
+                    camera: Default::default(),
+                    clear: [0, 0, 0, 255],
+                    layers: [risco::Layer::Flat(&batch)],
+                },
+            )
+            .expect("present Vulkan frame");
+        #[cfg(not(feature = "gpu"))]
         {
             // SAFETY: pixels is w*h u32s; the byte view covers exactly
             // that allocation, alignment only shrinks, and the borrow
@@ -341,15 +406,19 @@ fn main() {
                 PixelFormat::Bgra8Premultiplied,
             )
             .expect("external framebuffer");
-            scene.render(&mut target, fps);
+            #[cfg(not(feature = "gpu"))]
+            scene.sky(target.height(), |y, rows, rgb| {
+                target.fill_rgb_rect(0, y, target.width(), rows, rgb)
+            });
+            target.draw_batch(&batch);
+            let frame = cosmo::window::Framebuffer {
+                pixels: &mut pixels,
+                width: w,
+                height: h,
+                stride: w,
+            };
+            window.present(&frame).expect("present frame");
         }
-        let frame = Framebuffer {
-            pixels: &mut pixels,
-            width: w,
-            height: h,
-            stride: w,
-        };
-        window.present(&frame).expect("present frame");
 
         frames += 1;
         fps_frames += 1;
@@ -361,8 +430,12 @@ fn main() {
             fps_since = finished;
         }
         if smoke_frames.is_some_and(|limit| frames >= limit) {
-            let average = frames as f64 / finished.as_secs_f64();
-            println!("smoke ok: {frames} frames at {w}x{h}, average fps {average:.1}");
+            let tenths = (frames as f64 * 10.0 / finished.as_secs_f64()).round() as u64;
+            println!(
+                "smoke ok: {frames} frames at {w}x{h}, average fps {}.{}",
+                tenths / 10,
+                tenths % 10
+            );
             break;
         }
         if paced {
@@ -405,7 +478,13 @@ mod tests {
                 PixelFormat::Bgra8Premultiplied,
             )
             .unwrap();
-            scene.render(&mut target, 60);
+            let mut batch = Batch::default();
+            scene.render(&mut batch, 320, 200, 60);
+            #[cfg(not(feature = "gpu"))]
+            scene.sky(target.height(), |y, rows, rgb| {
+                target.fill_rgb_rect(0, y, target.width(), rows, rgb)
+            });
+            target.draw_batch(&batch);
         }
         let lit = pixels.iter().filter(|p| *p >> 24 > 0).count();
         assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
