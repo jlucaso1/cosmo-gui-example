@@ -1,1 +1,44 @@
 # cosmo-gui-example
+
+A cross-platform GUI program as **one APE binary**: the same file runs on
+Linux, Windows, macOS and the BSDs.
+
+- Window, input and present: [cosmo-rs](https://github.com/jlucaso1/cosmo-rs)
+  — X11/Wayland wire protocols, Win32, AppKit. No SDL, no Qt, no host
+  libraries on Linux.
+- Rendering: [risco](https://github.com/jlucaso1/risco) CPU rasterizer
+  (`Offscreen`), zero dependencies, pixels handed to cosmo per frame.
+- Scene: animated gradient, rotating triangle fan, bouncing squares,
+  pointer orb, click particle bursts, seven-segment FPS counter.
+
+Controls: mouse moves the orb, click bursts particles, Space pauses,
+Esc or Q closes. Resize works.
+
+## Run the APE
+
+Download `cosmo-gui-example.com` from the
+[releases](https://github.com/jlucaso1/cosmo-gui-example/releases), then:
+
+```sh
+sh cosmo-gui-example.com   # Linux / macOS / BSD
+cosmo-gui-example.com      # Windows
+```
+
+## Build it yourself
+
+```sh
+cargo binstall --git https://github.com/jlucaso1/cosmo-rs cargo-cosmo
+git clone https://github.com/jlucaso1/cosmo-gui-example
+cd cosmo-gui-example
+cargo cosmo build
+sh target/cosmo/cosmo-gui-example.com
+```
+
+Native build (host OS only): `cargo run --release`.
+
+`COSMO_GUI_SMOKE=<frames>` renders that many frames and exits; CI uses it
+on Linux (Xvfb), Windows and macOS runners, and for the APE under Xvfb.
+
+## License
+
+MIT OR Apache-2.0.

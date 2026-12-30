@@ -1,0 +1,374 @@
+//! Cross-platform GUI example: one APE binary for Linux, Windows, macOS
+//! and the BSDs.
+//!
+//! The window, input and present come from cosmo-rs (X11/Wayland wire
+//! protocols, Win32, AppKit — no SDL, no Qt, no host libraries on Linux).
+//! Every pixel is rendered on the CPU by risco's `Offscreen` rasterizer
+//! and handed to cosmo as a framebuffer.
+//!
+//! Controls: mouse moves the orb, click bursts particles, Space pauses,
+//! Esc or Q closes. `COSMO_GUI_SMOKE=<frames>` renders that many frames
+//! and exits (CI uses it on every runner and under Xvfb for the APE).
+
+use std::time::{Duration, Instant};
+
+use cosmo::window::{Event, Framebuffer, WindowOptions};
+use risco::{Batch, Offscreen, Point, Rect};
+
+const KEY_ESC: u32 = 1;
+const KEY_Q: u32 = 16;
+const KEY_SPACE: u32 = 57;
+
+#[derive(Clone, Copy)]
+struct Particle {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    life: f32,
+}
+
+struct Scene {
+    t: f32,
+    pointer: (f32, f32),
+    particles: Vec<Particle>,
+    paused: bool,
+    seed: u32,
+}
+
+impl Scene {
+    fn new() -> Self {
+        Self {
+            t: 0.0,
+            pointer: (480.0, 300.0),
+            particles: Vec::new(),
+            paused: false,
+            seed: 0x9E37_79B9,
+        }
+    }
+
+    fn rand(&mut self) -> f32 {
+        // xorshift32: deterministic, no dependency for a demo burst.
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed >> 8) as f32 / 16_777_216.0
+    }
+
+    fn burst(&mut self, x: f32, y: f32) {
+        for _ in 0..90 {
+            let angle = self.rand() * std::f32::consts::TAU;
+            let speed = 40.0 + self.rand() * 260.0;
+            let life = 0.6 + self.rand() * 0.9;
+            self.particles.push(Particle {
+                x,
+                y,
+                vx: angle.cos() * speed,
+                vy: angle.sin() * speed - 60.0,
+                life,
+            });
+        }
+    }
+
+    fn step(&mut self, dt: f32) {
+        if self.paused {
+            return;
+        }
+        self.t += dt;
+        for p in &mut self.particles {
+            p.life -= dt;
+            p.vy += 420.0 * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+        }
+        self.particles.retain(|p| p.life > 0.0);
+    }
+
+    fn render(&self, target: &mut Offscreen, fps: u32) {
+        let (w, h) = (target.width() as f32, target.height() as f32);
+        // Vertical gradient sky, animated hue drift.
+        let bands = 48;
+        for i in 0..bands {
+            let f = i as f32 / bands as f32;
+            let drift = (self.t * 0.15).sin() * 18.0;
+            let r = (16.0 + f * 30.0 + drift).clamp(0.0, 255.0) as u8;
+            let g = (24.0 + f * 70.0) as u8;
+            let b = (64.0 + (1.0 - f) * 90.0) as u8;
+            target.fill_rgb_rect(
+                0,
+                (f * h) as i32,
+                target.width(),
+                (h / bands as f32).ceil() as u32 + 1,
+                [r, g, b],
+            );
+        }
+
+        let mut batch = Batch::default();
+        {
+            let mut canvas = batch.canvas();
+            // Rotating triangle fan around the center.
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let radius = (w.min(h) * 0.32) * (1.0 + 0.08 * (self.t * 2.0).sin());
+            for i in 0..24 {
+                let a0 = self.t * 0.7 + i as f32 * std::f32::consts::TAU / 24.0;
+                let a1 = a0 + std::f32::consts::TAU / 24.0;
+                let c = hsv(i as f32 / 24.0 + self.t * 0.05);
+                let _ = canvas.triangle(
+                    [
+                        Point { x: cx, y: cy },
+                        Point {
+                            x: cx + a0.cos() * radius,
+                            y: cy + a0.sin() * radius,
+                        },
+                        Point {
+                            x: cx + a1.cos() * radius,
+                            y: cy + a1.sin() * radius,
+                        },
+                    ],
+                    [c[0], c[1], c[2], 200],
+                );
+            }
+            // Bouncing squares.
+            for i in 0..6 {
+                let phase = self.t * (0.9 + i as f32 * 0.23) + i as f32 * 1.7;
+                let x = cx + phase.cos() * w * 0.38;
+                let y = cy + (phase * 1.31).sin() * h * 0.34;
+                let s = 14.0 + i as f32 * 4.0;
+                let c = hsv(i as f32 / 6.0);
+                let _ = canvas.rect(
+                    Rect::new(x - s, y - s, s * 2.0, s * 2.0),
+                    [c[0], c[1], c[2], 220],
+                );
+            }
+        }
+        target.draw_batch(&batch);
+
+        // Pointer orb with a soft ring.
+        let (px, py) = self.pointer;
+        for ring in (0..5).rev() {
+            let r = 10.0 + ring as f32 * 7.0 + (self.t * 4.0).sin() * 2.0;
+            let alpha = 40 + (4 - ring) * 45;
+            disc(target, px, py, r, [255, 230, 150, alpha as u8]);
+        }
+        // Particles.
+        for p in &self.particles {
+            let a = (p.life.clamp(0.0, 1.0) * 255.0) as u8;
+            target.fill_rgb_rect(p.x as i32 - 2, p.y as i32 - 2, 4, 4, [255, a, 80]);
+        }
+        // FPS counter, top-left, seven-segment digits.
+        draw_number(target, fps, 16, 16, [240, 248, 255]);
+        if self.paused {
+            draw_number(target, 0, 16, 56, [255, 120, 120]);
+        }
+    }
+}
+
+fn disc(target: &mut Offscreen, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
+    let mut batch = Batch::default();
+    {
+        let mut canvas = batch.canvas();
+        for i in 0..20 {
+            let a0 = i as f32 * std::f32::consts::TAU / 20.0;
+            let a1 = a0 + std::f32::consts::TAU / 20.0;
+            let _ = canvas.triangle(
+                [
+                    Point { x: cx, y: cy },
+                    Point {
+                        x: cx + a0.cos() * r,
+                        y: cy + a0.sin() * r,
+                    },
+                    Point {
+                        x: cx + a1.cos() * r,
+                        y: cy + a1.sin() * r,
+                    },
+                ],
+                rgba,
+            );
+        }
+    }
+    target.draw_batch(&batch);
+}
+
+/// Seven-segment digit rendering: text without a font dependency.
+fn draw_number(target: &mut Offscreen, mut n: u32, x: i32, y: i32, rgb: [u8; 3]) {
+    const SEGMENTS: [[bool; 7]; 10] = [
+        [true, true, true, true, true, true, false],
+        [false, true, true, false, false, false, false],
+        [true, true, false, true, true, false, true],
+        [true, true, true, true, false, false, true],
+        [false, true, true, false, false, true, true],
+        [true, false, true, true, false, true, true],
+        [true, false, true, true, true, true, true],
+        [true, true, true, false, false, false, false],
+        [true; 7],
+        [true, true, true, true, false, true, true],
+    ];
+    let mut digits = Vec::new();
+    loop {
+        digits.push((n % 10) as usize);
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for (i, d) in digits.iter().rev().enumerate() {
+        let dx = x + i as i32 * 26;
+        let s = SEGMENTS[*d];
+        let rects = [
+            (2, 0, 16, 4),
+            (18, 2, 4, 14),
+            (18, 20, 4, 14),
+            (2, 34, 16, 4),
+            (0, 20, 4, 14),
+            (0, 2, 4, 14),
+            (2, 17, 16, 4),
+        ];
+        for (on, (rx, ry, rw, rh)) in s.iter().zip(rects) {
+            if *on {
+                target.fill_rgb_rect(dx + rx, y + ry, rw, rh, rgb);
+            }
+        }
+    }
+}
+
+fn hsv(h: f32) -> [u8; 3] {
+    let h = h.rem_euclid(1.0) * 6.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
+}
+
+fn main() {
+    let os = cosmo::os::Os::current();
+    println!("cosmo-gui-example running on {os:?}");
+    let smoke_frames: Option<u64> = std::env::var("COSMO_GUI_SMOKE")
+        .ok()
+        .and_then(|v| v.parse().ok());
+
+    let mut window = cosmo::window::open(WindowOptions {
+        title: "cosmo-gui-example",
+        width: 960,
+        height: 600,
+    })
+    .expect("open window");
+    let (mut w, mut h) = window.size();
+    let mut target = Offscreen::new(w.max(1), h.max(1)).expect("offscreen target");
+    let mut pixels = vec![0u32; (w * h) as usize];
+    let mut scene = Scene::new();
+
+    let mut frames: u64 = 0;
+    let mut fps = 0u32;
+    let mut fps_frames = 0u32;
+    let mut fps_since = Instant::now();
+    let mut last = Instant::now();
+    let mut running = true;
+
+    while running {
+        let now = Instant::now();
+        let dt = now.duration_since(last).as_secs_f32().min(0.05);
+        last = now;
+
+        let mut resized = None;
+        window
+            .poll(&mut |event| match event {
+                Event::Close => running = false,
+                Event::Resize { width, height } => resized = Some((width, height)),
+                Event::PointerMotion { x, y } => scene.pointer = (x as f32, y as f32),
+                Event::PointerButton {
+                    pressed: true,
+                    x,
+                    y,
+                    ..
+                } => scene.burst(x as f32, y as f32),
+                Event::Key {
+                    code,
+                    pressed: true,
+                } => match code {
+                    KEY_ESC | KEY_Q => running = false,
+                    KEY_SPACE => scene.paused = !scene.paused,
+                    _ => {}
+                },
+                _ => {}
+            })
+            .expect("poll events");
+        if let Some((nw, nh)) = resized.filter(|&(nw, nh)| nw > 0 && nh > 0 && (nw, nh) != (w, h)) {
+            w = nw;
+            h = nh;
+            target.resize(w, h).expect("resize target");
+            pixels.resize((w * h) as usize, 0);
+        }
+
+        scene.step(dt);
+        scene.render(&mut target, fps);
+        // risco RGBA8 premultiplied -> cosmo 0xAARRGGBB.
+        for (dst, src) in pixels.iter_mut().zip(target.pixels().chunks_exact(4)) {
+            *dst = u32::from(src[3]) << 24
+                | u32::from(src[0]) << 16
+                | u32::from(src[1]) << 8
+                | u32::from(src[2]);
+        }
+        let frame = Framebuffer {
+            pixels: &mut pixels,
+            width: w,
+            height: h,
+            stride: w,
+        };
+        window.present(&frame).expect("present frame");
+
+        frames += 1;
+        fps_frames += 1;
+        if fps_since.elapsed() >= Duration::from_millis(500) {
+            fps = (fps_frames as f32 / fps_since.elapsed().as_secs_f32()) as u32;
+            fps_frames = 0;
+            fps_since = Instant::now();
+        }
+        if let Some(limit) = smoke_frames {
+            if frames >= limit {
+                println!("smoke ok: {frames} frames at {w}x{h}, last fps {fps}");
+                break;
+            }
+        } else {
+            // Cap at ~240 fps so an idle demo does not spin a core.
+            let spent = last.elapsed();
+            let budget = Duration::from_micros(4_166);
+            if spent < budget {
+                std::thread::sleep(budget - spent);
+            }
+        }
+    }
+    println!("closed after {frames} frames");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_renders_nonempty_frame() {
+        let mut scene = Scene::new();
+        scene.burst(100.0, 100.0);
+        scene.step(1.0 / 60.0);
+        let mut target = Offscreen::new(320, 200).unwrap();
+        scene.render(&mut target, 60);
+        let lit = target.pixels().chunks_exact(4).filter(|p| p[3] > 0).count();
+        assert!(lit > 320 * 200 / 2, "only {lit} lit pixels");
+    }
+
+    #[test]
+    fn burst_particles_die_out() {
+        let mut scene = Scene::new();
+        scene.burst(0.0, 0.0);
+        assert_eq!(scene.particles.len(), 90);
+        for _ in 0..240 {
+            scene.step(1.0 / 60.0);
+        }
+        assert!(scene.particles.is_empty());
+    }
+}

@@ -1,0 +1,30 @@
+[package]
+name = "cosmo-gui-example"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Cross-platform GUI example: one APE binary, cosmo-rs window, risco CPU rendering"
+repository = "https://github.com/jlucaso1/cosmo-gui-example"
+publish = false
+
+[[bin]]
+name = "cosmo-gui-example"
+path = "src/main.rs"
+
+[dependencies]
+cosmo-rs = { git = "https://github.com/jlucaso1/cosmo-rs", features = ["window", "x11", "wayland", "win32", "macos"] }
+risco = { git = "https://github.com/jlucaso1/risco", default-features = false }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
