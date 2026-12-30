@@ -38,7 +38,7 @@ jobs:
       - name: Package archive for cargo-binstall
         shell: bash
         run: |
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
+          if [[ "$RUNNER_OS" == Windows ]]; then
             cp "target/${{ matrix.target }}/release/cosmo-gui-example.exe" .
             powershell -Command "Compress-Archive -Path cosmo-gui-example.exe -DestinationPath cosmo-gui-example-${{ matrix.target }}.zip"
           else
@@ -75,11 +75,13 @@ jobs:
           cargo cosmo init
           cargo cosmo build
           cp target/cosmo/cosmo-gui-example.com .
-          ls -l cosmo-gui-example.com
+          cargo cosmo build --features gpu
+          cp target/cosmo/cosmo-gui-example.com cosmo-gui-example-gpu.com
+          wc -c cosmo-gui-example*.com
       - name: Upload APE to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || \
             gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --generate-notes
-          gh release upload "${{ github.ref_name }}" cosmo-gui-example.com --clobber
+          gh release upload "${{ github.ref_name }}" cosmo-gui-example.com cosmo-gui-example-gpu.com --clobber
